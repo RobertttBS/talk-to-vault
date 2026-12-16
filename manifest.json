@@ -2,8 +2,8 @@
   "id": "talk-to-vault",
   "name": "Talk to Vault",
   "version": "0.1.0",
-  "minAppVersion": "1.5.0",
-  "description": "Voice assistant for querying, navigating, and editing Obsidian vault notes.",
+  "minAppVersion": "1.11.4",
+  "description": "Voice assistant for querying, navigating, and editing vault notes.",
   "author": "Robert",
-  "isDesktopOnly": false
+  "isDesktopOnly": true
 }

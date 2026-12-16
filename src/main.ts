@@ -4,6 +4,7 @@ import {
   Platform,
   Plugin,
   PluginSettingTab,
+  SecretComponent,
   Setting,
   TFile,
 } from "obsidian";
@@ -22,13 +23,14 @@ import {
 import type { VoiceViewState } from "./view.ts";
 
 interface ObsidianVoiceSettings {
-  apiKey: string;
+  // ID of the secret in app.secretStorage, not the key itself.
+  apiKeySecret: string;
   model: string;
   excludedFolders: string[];
 }
 
 const DEFAULT_SETTINGS: ObsidianVoiceSettings = {
-  apiKey: "",
+  apiKeySecret: "",
   model: "gemini-4-live",
   excludedFolders: [],
 };
@@ -114,17 +116,15 @@ class ObsidianVoiceSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("Gemini API key")
-      .setDesc("Key used to connect to the Gemini Live API.")
-      .addText((text) => {
-        text.inputEl.type = "password";
-        text
-          .setPlaceholder("AIza...")
-          .setValue(this.plugin.settings.apiKey)
+      .setDesc("Secret that holds your Gemini API key. Stored in Obsidian's secret storage, not in this plugin's data.json.")
+      .addComponent((el) =>
+        new SecretComponent(this.app, el)
+          .setValue(this.plugin.settings.apiKeySecret)
           .onChange(async (value) => {
-            this.plugin.settings.apiKey = value.trim();
+            this.plugin.settings.apiKeySecret = value ?? "";
             await this.plugin.saveSettings();
-          });
-      });
+          }),
+      );
 
     new Setting(containerEl)
       .setName("Model")
@@ -228,6 +228,14 @@ export default class ObsidianVoicePlugin extends Plugin {
         ? loaded.excludedFolders
         : [],
     };
+    // Move a plain-text key from earlier builds into secret storage.
+    const legacy = (loaded as { apiKey?: string } | null)?.apiKey?.trim();
+    delete (this.settings as { apiKey?: string }).apiKey;
+    if (legacy) {
+      this.app.secretStorage.setSecret("talk-to-vault-gemini-api-key", legacy);
+      this.settings.apiKeySecret = "talk-to-vault-gemini-api-key";
+      await this.saveSettings();
+    }
   }
 
   async saveSettings(): Promise<void> {
@@ -334,7 +342,8 @@ export default class ObsidianVoicePlugin extends Plugin {
   }
 
   private async startSession(): Promise<void> {
-    const apiKey = this.settings.apiKey.trim();
+    const id = this.settings.apiKeySecret;
+    const apiKey = (id && this.app.secretStorage.getSecret(id))?.trim() ?? "";
     if (!apiKey) {
       new Notice("Enter your Gemini API key in the Talk to Vault settings first.");
       return;

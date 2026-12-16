@@ -4,7 +4,7 @@ Talk to your notes in a live voice conversation. Ask questions about your vault,
 
 Powered by the Gemini Live API. You bring your own API key. There is no backend and no account.
 
-> Status: early prototype. Tested on desktop. Mobile is not tested yet.
+> Status: early prototype. Desktop only for now. Mobile is not tested yet.
 
 ## What it does
 
@@ -30,7 +30,7 @@ Powered by the Gemini Live API. You bring your own API key. There is no backend 
 
 ## Requirements
 
-- Obsidian 1.5.0 or later.
+- Obsidian 1.11.4 or later, on desktop.
 - A Gemini API key from [Google AI Studio](https://aistudio.google.com/). Usage is billed to your Google account under Google's terms.
 - A microphone, and permission for Obsidian to use it.
 
@@ -48,7 +48,7 @@ Open **Settings → Talk to Vault**:
 
 | Setting | What it does |
 |---|---|
-| **Gemini API key** | Used to connect to the Gemini Live API. Stored locally. |
+| **Gemini API key** | Pick or create a secret that holds your key. Obsidian keeps it in its secret storage. |
 | **Model** | The Gemini Live model. Default: `gemini-4-live`. |
 | **Excluded folders** | One folder path per line. Notes in these folders are never searched, read, or edited. |
 
@@ -78,7 +78,7 @@ The plugin does not send:
 
 Other details:
 
-- **API key:** stored in plain text in the plugin's `data.json` inside your vault, and sent only to Google. Anyone who can read your vault's `.obsidian` folder can read it. Do not commit or share `data.json`.
+- **API key:** kept in Obsidian's secret storage and sent only to Google. The plugin's `data.json` stores only the secret's name, not the key.
 - **No telemetry.** The plugin has no backend and collects no data. Nothing is sent to the plugin author.
 - Google's handling of the data sent to the Gemini API is described in the [Gemini API terms](https://ai.google.dev/gemini-api/terms).
 
@@ -87,7 +87,7 @@ Other details:
 - Search is by keyword, not by meaning. A question with words that do not appear in the note may not find it.
 - Speech recognition can mishear names and terms.
 - The model decides what to search and what to write. Check edit proposals before you confirm them.
-- Mobile has not been tested.
+- Desktop only. Mobile has not been tested.
 
 ## Development
 

@@ -238,7 +238,6 @@ export class LiveSession {
 
     if (msg.toolCall?.functionCalls && msg.toolCall.functionCalls.length > 0) {
       const calls = msg.toolCall.functionCalls;
-      for (const fc of calls) console.log("[talk-to-vault] tool call:", fc.name, JSON.stringify(fc.args));
       this.toolQueue = this.toolQueue
         .then(() => this.handleToolCalls(calls))
         .catch((err) => {

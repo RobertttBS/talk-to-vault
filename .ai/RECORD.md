@@ -36,6 +36,9 @@ Verification: Not applicable (decision).
 ## Recent completed work
 
 - Date: 2026-12-17
+  Outcome: Pre-publish hardening by Claude (user: "全部做"). API key moved to `app.secretStorage` through `SecretComponent`; `data.json` keeps only the secret ID (`apiKeySecret`). A legacy plain `apiKey` is moved to secret `talk-to-vault-gemini-api-key` on load. `minAppVersion` 1.11.4. Tool-call `console.log` removed. "Obsidian" dropped from the manifest description. `isDesktopOnly: true` until M2. README updated.
+  Verification: tsc, 18/18 tests, build OK. User checked in Obsidian: secret picker shows the migrated secret, `data.json` has no key, session connects.
+- Date: 2026-12-17
   Outcome: User-facing text switched to English by Claude (exception 3: brief would hold all translations; 43 lines): panel (`src/view.ts`), settings, command, status bar and notices (`src/main.ts`), session status and stop reasons (`src/live/gemini-live.ts`). Model-facing Chinese kept: system prompt (`src/live/prompt.ts`), tool descriptions (`src/live/dispatch.ts`), silence system message. Added English `README.md` with the network-use disclosure required by Developer policies. No LICENSE file yet.
   Verification: 17/17 tests, build OK. Not checked in Obsidian.
   Follow-up same day: model-facing text also switched to English so English users can work fully in English: system prompt (`prompt.ts`) rewritten in English with English and Chinese trigger phrases (confirm/確認, undo/復原, cancel/不要, stepping away/我離開螢幕了, back/我回來了, could not find/找不到); fixed phrases must be said in the user's language; "yes"/"OK" do not unlock writes. Tool descriptions and set_mode instruction (`dispatch.ts`) and silence system message (`gemini-live.ts`) in English. Confirm gate unchanged (`/確認|确认|confirm/i`). `acceptance-m1.md` section 5.1 adds English cases E-1 to E-7 and requires re-running Chinese sections 2-5.
@@ -123,6 +126,9 @@ Verification: Not applicable (decision).
 
 ## Open TODOs
 
+- TODO: Publish to the community directory.
+  Priority: medium.
+  Next action: user checks the secret-storage setting in Obsidian; then GitHub Release `0.1.0` (`main.js`, `manifest.json`), make the repo public, PR to `obsidianmd/obsidian-releases`.
 - TODO: Mobile milestone (M2).
   Priority: high.
   Next action: write `plan-m2.md` for AC-C-5, AC-C-6 and mobile search speed.
