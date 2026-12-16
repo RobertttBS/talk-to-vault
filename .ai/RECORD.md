@@ -1,0 +1,82 @@
+# RECORD.md
+
+## Current state
+
+Status: Requirements spec finalized; no code yet.
+Last meaningful update: 2026-12-17
+Current milestone: M0 spec done. Next: M1 desktop prototype.
+Current blocking issue: none.
+
+## Active goals
+
+1. Goal: Obsidian plugin that lets the user query, open and edit vault notes by voice (S1, S3, S4 in `spec.md`).
+   Acceptance condition: `spec.md` section 12 (23 cases; safety cases 100%, quality cases 2 of 3 tries).
+   Evidence status: Reported
+
+## Durable project facts
+
+- Fact: Main vault `Robert_OB` has 2713 notes, about 12 MB of Markdown.
+  Scope: sizing for keyword search latency.
+  Evidence: file count on 2026-12-17.
+- Fact: Daily note filename formats in `Robert_OB/Notes/DailyNotes`: `YYYY-MM-DD`, `YYYY-MM-DD title`, `YYYYMMDD - title`, `YYYY-Www`.
+  Scope: date rule in `spec.md` 11.2.
+  Evidence: filename census on 2026-12-17.
+
+## Architecture and decisions
+
+### 2026-12-17: Requirements and technology
+
+Status: Accepted
+Context: Discussed with the user question by question (Q1-Q18).
+Decision: All decisions are in `spec.md`. Key points: Gemini Live over WebSocket from the plugin, no backend; keyword search (no vector index); write only after spoken confirmation, with 7-day backup and voice undo; excluded-folder list.
+Reason: Privacy (only matched snippets leave the device), no index to sync to mobile, smallest implementation.
+Impact: Vector search is deferred until AC-S1-1 or AC-S3-2 misses its threshold.
+Verification: Not applicable (decision).
+
+## Recent completed work
+
+- Date: 2026-12-17
+  Outcome: `spec.md` written and committed; continuity ledger installed.
+  Verification: none needed (documents only).
+
+## Constraints and conventions
+
+- Constraint: Implementation is delegated to Gemini (`delegate-agy`); Claude plans and verifies by reading diffs and rerunning acceptance commands.
+  Reason: user's global workflow rule.
+- Constraint: Personal use only; not published to the community plugin store.
+  Reason: user decision Q11.
+
+## Known risks
+
+- Risk: Microphone capture may stop when the phone is locked.
+  Trigger: mode B on mobile.
+  Mitigation: Unconfirmed; test in prototype (AC-C-6).
+- Risk: Keyword scan time on mobile for a 12 MB vault.
+  Trigger: S1 on mobile.
+  Mitigation: Unconfirmed; measure in prototype.
+- Risk: AC-S1-3 and AC-S3-3 are safety cases (100%) but depend on model behavior and can only be tested manually.
+  Trigger: prototype acceptance.
+  Mitigation: Reclassify as quality cases if 100% proves unattainable.
+- Risk: Gemini Live session length limit.
+  Trigger: long conversations.
+  Mitigation: Unconfirmed; check current Gemini Live API docs before implementing.
+
+## Open TODOs
+
+- TODO: Build the test vault (~20 fixed notes, one excluded folder) described in `spec.md` 12.5.
+  Priority: high (needed before M1 acceptance).
+  Next action: Draft note list.
+- TODO: Desktop prototype (M1).
+  Priority: high.
+  Next action: Write the implementation brief for Gemini.
+
+## Resolved debug summaries
+
+None.
+
+## Handoff summary
+
+Read first: `spec.md` (sections 3-12).
+Current priority: M1 desktop prototype plus test vault.
+Do not repeat: the requirements discussion; every question is decided in `spec.md`.
+Next action: Plan M1 scope and acceptance commands, then delegate.
