@@ -4,7 +4,7 @@
 
 Status: Requirements spec finalized; no code yet.
 Last meaningful update: 2026-12-17
-Current milestone: M0 spec done. Next: M1 desktop prototype.
+Current milestone: M0 spec done. M1 desktop prototype planned in `plan-m1.md` (draft, not started).
 Current blocking issue: none.
 
 ## Active goals
@@ -65,10 +65,10 @@ Verification: Not applicable (decision).
 
 - TODO: Build the test vault (~20 fixed notes, one excluded folder) described in `spec.md` 12.5.
   Priority: high (needed before M1 acceptance).
-  Next action: Draft note list.
+  Next action: `plan-m1.md` Step 1 (Claude writes it).
 - TODO: Desktop prototype (M1).
   Priority: high.
-  Next action: Write the implementation brief for Gemini.
+  Next action: `plan-m1.md` Steps 2-4.
 
 ## Resolved debug summaries
 
@@ -76,7 +76,7 @@ None.
 
 ## Handoff summary
 
-Read first: `spec.md` (sections 3-12).
+Read first: `spec.md` (sections 3-12), then `plan-m1.md`.
 Current priority: M1 desktop prototype plus test vault.
 Do not repeat: the requirements discussion; every question is decided in `spec.md`.
-Next action: Plan M1 scope and acceptance commands, then delegate.
+Next action: `plan-m1.md` Step 1 once the user approves the plan.
