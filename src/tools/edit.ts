@@ -70,7 +70,8 @@ export class EditSession {
     if (!this.activeProposal || this.activeProposal.used) {
       return;
     }
-    if (text.includes("確認") || /confirm/i.test(text)) {
+    // Speech recognition may output Simplified "确认" even for Traditional speakers.
+    if (/確認|确认|confirm/i.test(text)) {
       this.activeProposal.confirmed = true;
     }
   }

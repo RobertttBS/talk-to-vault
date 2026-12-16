@@ -2,9 +2,9 @@
 
 ## Current state
 
-Status: M1 Steps 1-3 code done (test vault; tool layer; Gemini Live connection and plugin layer). Step 3 manual tests not run.
+Status: M1 accepted. User ran `acceptance-m1.md` (S1, S3, S4, AC-C) and the `Robert_OB` smoke test; all passed after two Step 4 fixes.
 Last meaningful update: 2026-12-17
-Current milestone: M1 desktop prototype (`plan-m1.md`); Step 3 code done, Step 3 manual tests (AC-C-1, AC-C-2, one S1 query) next.
+Current milestone: M1 done; M2 (mobile: AC-C-5, AC-C-6, mobile search speed) not planned yet.
 Current blocking issue: none.
 
 ## Active goals
@@ -34,6 +34,18 @@ Impact: Vector search is deferred until AC-S1-1 or AC-S3-2 misses its threshold.
 Verification: Not applicable (decision).
 
 ## Recent completed work
+
+- Date: 2026-12-17
+  Outcome: Step 4 manual run, S4 edit: user said 「確認」 three times; AI kept saying the system did not receive it. User screenshot shows the input transcription as Simplified 「确认」; `EditSession.onUserTranscript` matched only Traditional 「確認」 or `confirm`, so `apply_edit` returned `not_confirmed`. Fix by Claude (1 line): match `/確認|确认|confirm/i`.
+  Verification: 17/17 tests (test 2 adds a 「确认。」 case), build OK; mutation (old regex) fails 1 test. User retest in Obsidian: all S4 cases passed.
+
+- Date: 2026-12-17
+  Outcome: Step 4 first manual run: Step 3 checks (status, 「你好」, coffee 92°C) and all S3 passed; AC-S1-1 OP question failed (AI said no note found). Reproduced in tool layer: `search_content` used exact substring match, so `OP比例` (no space) and `Over Provisioning` missed the note's `OP 比例` / `Over-provisioning`. Fix by Claude (≤30 lines): keywords match ignoring spaces, hyphens and underscores (regex); each tool call logged to console as `[obsidian-voice] tool call:`.
+  Verification: 17/17 tests, build OK; mutation (old search.ts) fails test 8; latency on `Robert_OB` unchanged (about 90 ms). Not confirmed: the keywords the model actually sent (no log at that time); confirm with the console log on retest.
+
+- Date: 2026-12-17
+  Outcome: Step 4 prep by Claude: `acceptance-m1.md` checklist (22 cases, AC-C-5/6 excluded; safety cases once, quality cases 3 tries; reset and file-state commands; `Robert_OB` smoke test). Measured `search_content` latency on `Robert_OB` (2,713 notes) with `NodeVaultIO`: 479 ms first run, about 80 ms after; `search_titles` about 72 ms.
+  Verification: latency measured (Node `fs`, not inside Obsidian). Closes the earlier open item on the AC-C-2 5 s limit for tool time; in-Obsidian response time is still checked by AC-C-2 and the smoke test.
 
 - Date: 2026-12-17
   Outcome: Step 3 review fixes by Gemini (conversation `611a8443-c2a2-470c-a1f5-9c5759cbd974`): `open_note` uses `getMostRecentLeaf(rootSplit)` (not the side panel); "current note" tracked by `file-open` event, dispatcher cache removed; backup name `<ts>-<seq>--<basename ≤40 chars>.bak` (was full encoded path, >255 bytes for long Chinese paths); tool calls run on a separate `toolQueue`; start/stop race guards; 10 s silence end timer starts at the `turnComplete` after the 「要結束了嗎」 prompt; status 「對話中」 after mic capture starts; `show_sources` resolves names and drops excluded; empty `from`/`to` ignored; proposal panel cleared after `apply_edit`.
@@ -95,9 +107,9 @@ Verification: Not applicable (decision).
 
 ## Open TODOs
 
-- TODO: Desktop prototype (M1).
+- TODO: Mobile milestone (M2).
   Priority: high.
-  Next action: Step 3 manual tests: `npm run build && npm run link`, open `test-vault` in Obsidian, enable community plugins, set API key and excluded folder `Private`, then test AC-C-1, AC-C-2 and one S1 query. Then Step 4.
+  Next action: write `plan-m2.md` for AC-C-5, AC-C-6 and mobile search speed.
 
 ## Resolved debug summaries
 
@@ -108,4 +120,4 @@ None.
 Read first: `spec.md` (sections 3-12), then `plan-m1.md`.
 Current priority: M1 desktop prototype plus test vault.
 Do not repeat: the requirements discussion; every question is decided in `spec.md`.
-Next action: Step 3 manual tests (AC-C-1, AC-C-2, one S1 query) in Obsidian on `test-vault`; check the console for the AudioWorklet fallback warning (CSP open question in `plan-m1.md` section 4).
+Next action: plan M2 (mobile); M1 is accepted.

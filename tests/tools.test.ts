@@ -165,6 +165,13 @@ test("2. EditSession: propose, confirmation gate, backup, undo, single-use, conf
   assert.ok("ok" in apply2 && apply2.ok);
   assert.equal(fs.readFileSync(targetAbs, "utf8"), `${originalText}\n## 補充\n`);
 
+  // Simplified "确认" (speech recognition output) also works
+  const propS = await session.propose_edit({ path: targetRel, newContent: "simplified" });
+  assert.ok("proposalId" in propS);
+  session.onUserTranscript("确认。");
+  assert.ok("ok" in (await session.apply_edit({ proposalId: propS.proposalId })));
+  fs.writeFileSync(targetAbs, `${originalText}\n## 補充\n`);
+
   // External file change invalidates proposal
   const prop3 = await session.propose_edit({
     path: targetRel,
@@ -385,4 +392,17 @@ test("7. search_content with empty string from/to matches omitted dates", async 
 
   assert.ok(withoutDates.results.length > 0);
   assert.deepEqual(withEmptyDates, withoutDates);
+});
+
+test("8. search_content ignores spaces, hyphens and underscores in keywords (AC-S1-1 OP)", async (t) => {
+  const { io, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  for (const kw of ["OP比例", "op 比例", "Over Provisioning", "over_provisioning"]) {
+    const r = await search_content(io, EXCLUDED, { keywords: [kw] });
+    assert.deepEqual(r.results.map((x) => x.path), ["Notes/NAND Flash FTL 筆記.md"], kw);
+    assert.ok(r.results[0].snippet.length > 0, kw);
+  }
+  const special = await search_content(io, EXCLUDED, { keywords: ["(", "a+b"] });
+  assert.ok(Array.isArray(special.results));
 });

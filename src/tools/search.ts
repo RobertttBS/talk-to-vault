@@ -125,9 +125,11 @@ export async function search_content(
   excludedFolders: readonly string[],
   params: { keywords: string[]; from?: string; to?: string },
 ): Promise<SearchContentResult> {
+  // Ignore spaces, hyphens and underscores: "OP比例" matches "OP 比例", "over provisioning" matches "Over-provisioning".
   const keywords = params.keywords
-    .map((k) => k.trim().toLowerCase())
-    .filter((k) => k.length > 0);
+    .map((k) => Array.from(k.toLowerCase().replace(/[\s_-]+/g, "")))
+    .filter((chars) => chars.length > 0)
+    .map((chars) => new RegExp(chars.map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[\\s_-]*"), "g"));
   if (keywords.length === 0) {
     return { results: [] };
   }
@@ -159,15 +161,11 @@ export async function search_content(
     let firstHitIndex = -1;
 
     for (const kw of keywords) {
-      let pos = 0;
-      while (true) {
-        const idx = lower.indexOf(kw, pos);
-        if (idx === -1) break;
+      for (const m of lower.matchAll(kw)) {
         hits++;
-        if (firstHitIndex === -1 || idx < firstHitIndex) {
-          firstHitIndex = idx;
+        if (firstHitIndex === -1 || m.index < firstHitIndex) {
+          firstHitIndex = m.index;
         }
-        pos = idx + kw.length;
       }
     }
 
