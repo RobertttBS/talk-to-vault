@@ -369,3 +369,20 @@ test("6. get_links outgoing, incoming, alias/heading syntax, and unresolved", as
   ]);
   assert.deepEqual(syntaxLinks.unresolved, ["不存在的筆記"]);
 });
+
+test("7. search_content with empty string from/to matches omitted dates", async (t) => {
+  const { io, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  const withoutDates = await search_content(io, EXCLUDED, {
+    keywords: ["FreeRTOS"],
+  });
+  const withEmptyDates = await search_content(io, EXCLUDED, {
+    keywords: ["FreeRTOS"],
+    from: "",
+    to: "",
+  });
+
+  assert.ok(withoutDates.results.length > 0);
+  assert.deepEqual(withEmptyDates, withoutDates);
+});

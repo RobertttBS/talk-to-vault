@@ -74,8 +74,10 @@ export class LiveSession {
   private stopped = false;
   private silenceTimer: ReturnType<typeof setTimeout> | null = null;
   private silenceEndTimer: ReturnType<typeof setTimeout> | null = null;
+  private awaitingSilenceReply = false;
   private readonly cancelledToolCallIds = new Set<string>();
   private messageQueue: Promise<void> = Promise.resolve();
+  private toolQueue: Promise<void> = Promise.resolve();
 
   constructor(options: LiveSessionOptions) {
     this.options = options;
@@ -87,7 +89,13 @@ export class LiveSession {
     this.options.onStatus("連線中...");
 
     const url = `${WS_BASE_URL}?key=${encodeURIComponent(this.options.apiKey)}`;
-    const ws = new WebSocket(url);
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(url);
+    } catch (err) {
+      this.stop(`WebSocket 建立失敗：${String(err)}`);
+      return;
+    }
     this.ws = ws;
 
     ws.onopen = () => {
@@ -150,8 +158,6 @@ export class LiveSession {
 
     if (msg.setupComplete !== undefined && !this.setupDone) {
       this.setupDone = true;
-      this.options.onStatus("對話中");
-      this.resetSilenceTimer();
       try {
         await this.audio.startCapture((b64) => {
           this.sendJson({
@@ -163,6 +169,9 @@ export class LiveSession {
             },
           });
         });
+        if (this.stopped) return;
+        this.options.onStatus("對話中");
+        this.resetSilenceTimer();
       } catch (err) {
         this.stop(`麥克風啟動失敗：${String(err)}`);
       }
@@ -216,11 +225,24 @@ export class LiveSession {
       if (sc.turnComplete) {
         this.options.dispatcher.onTurnComplete();
         this.options.onTurnComplete?.();
+        if (this.awaitingSilenceReply) {
+          this.awaitingSilenceReply = false;
+          this.silenceEndTimer = setTimeout(() => {
+            if (!this.stopped) {
+              this.stop("使用者沉默逾時，對話自動結束");
+            }
+          }, SILENCE_END_MS);
+        }
       }
     }
 
     if (msg.toolCall?.functionCalls && msg.toolCall.functionCalls.length > 0) {
-      await this.handleToolCalls(msg.toolCall.functionCalls);
+      const calls = msg.toolCall.functionCalls;
+      this.toolQueue = this.toolQueue
+        .then(() => this.handleToolCalls(calls))
+        .catch((err) => {
+          console.error("[obsidian-voice] Failed handling tool calls:", err);
+        });
     }
   }
 
@@ -262,20 +284,17 @@ export class LiveSession {
 
   private resetSilenceTimer(): void {
     this.clearSilenceTimers();
+    this.awaitingSilenceReply = false;
     if (this.stopped) return;
 
     this.silenceTimer = setTimeout(() => {
       if (this.stopped) return;
+      this.awaitingSilenceReply = true;
       this.sendJson({
         realtimeInput: {
           text: SILENCE_SYSTEM_MESSAGE,
         },
       });
-      this.silenceEndTimer = setTimeout(() => {
-        if (!this.stopped) {
-          this.stop("使用者沉默逾時，對話自動結束");
-        }
-      }, SILENCE_END_MS);
     }, SILENCE_PROMPT_MS);
   }
 

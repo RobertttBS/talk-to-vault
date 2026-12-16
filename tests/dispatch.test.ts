@@ -15,7 +15,8 @@ interface FakeHostState {
   host: Host;
   openedNotes: string[];
   shownSources: string[][];
-  proposals: EditProposalPreview[];
+  proposals: (EditProposalPreview | null)[];
+  currentNote: string | null;
   mode: VoiceMode;
   endedCount: number;
 }
@@ -25,13 +26,15 @@ function createFakeHost(initialMode: VoiceMode = "A"): FakeHostState {
     openedNotes: [],
     shownSources: [],
     proposals: [],
+    currentNote: null,
     mode: initialMode,
     endedCount: 0,
     host: {
       openNote: async (notePath: string) => {
         state.openedNotes.push(notePath);
+        state.currentNote = notePath;
       },
-      currentNotePath: () => null,
+      currentNotePath: () => state.currentNote,
       setMode: (mode: VoiceMode) => {
         state.mode = mode;
       },
@@ -39,7 +42,7 @@ function createFakeHost(initialMode: VoiceMode = "A"): FakeHostState {
       showSources: (paths: string[]) => {
         state.shownSources.push(paths);
       },
-      showProposal: (proposal: EditProposalPreview) => {
+      showProposal: (proposal: EditProposalPreview | null) => {
         state.proposals.push(proposal);
       },
       endConversation: () => {
@@ -184,4 +187,74 @@ test("6. unknown tool name returns { error: 'unknown_tool' }", async (t) => {
 
   const res = await dispatcher.call("non_existent_tool", { foo: "bar" });
   assert.deepEqual(res, { error: "unknown_tool" });
+});
+
+test("7. get_current_note reflects host.currentNotePath after open_note and manual switch", async (t) => {
+  const { io, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  const fake = createFakeHost();
+  const dispatcher = new ToolDispatcher(io, EXCLUDED, BACKUP_DIR, fake.host);
+
+  await dispatcher.call("open_note", { path: "Notes/FreeRTOS 排程器.md" });
+  fake.currentNote = "Notes/咖啡沖煮參數.md";
+
+  const cur = await dispatcher.call("get_current_note", {});
+  assert.deepEqual(cur, {
+    path: "Notes/咖啡沖煮參數.md",
+    name: "咖啡沖煮參數",
+  });
+});
+
+test("8. show_sources resolves note names and drops excluded notes", async (t) => {
+  const { io, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  const fake = createFakeHost();
+  const dispatcher = new ToolDispatcher(io, EXCLUDED, BACKUP_DIR, fake.host);
+
+  const res = await dispatcher.call("show_sources", {
+    paths: ["薪資與獎金", "咖啡沖煮參數"],
+  });
+  assert.deepEqual(res, {
+    ok: true,
+    paths: ["Notes/咖啡沖煮參數.md"],
+  });
+  assert.deepEqual(fake.shownSources, [["Notes/咖啡沖煮參數.md"]]);
+});
+
+test("9. long Chinese path backup filename stays <= 255 UTF-8 bytes and apply_edit clears proposal panel", async (t) => {
+  const { io, vaultDir, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  const longTitle = "測".repeat(60);
+  const targetRel = `深/${longTitle}.md`;
+  const targetAbs = path.join(vaultDir, targetRel);
+  const newContent = "# 長路徑筆記\n\n已更新內容\n";
+  await io.write(targetRel, "# 長路徑筆記\n\n原始內容\n");
+
+  const fake = createFakeHost();
+  const dispatcher = new ToolDispatcher(io, EXCLUDED, BACKUP_DIR, fake.host);
+
+  const proposed = (await dispatcher.call("propose_edit", {
+    path: targetRel,
+    newContent,
+  })) as { proposalId?: string };
+  assert.ok(proposed.proposalId);
+
+  dispatcher.onInputTranscription("確");
+  dispatcher.onInputTranscription("認");
+
+  const applied = (await dispatcher.call("apply_edit", {
+    proposalId: proposed.proposalId,
+  })) as { ok?: boolean; backupPath?: string };
+  assert.equal(applied.ok, true);
+  assert.ok(applied.backupPath);
+  const backupFilename = path.posix.basename(applied.backupPath);
+  assert.ok(
+    Buffer.byteLength(backupFilename, "utf8") <= 255,
+    `Backup filename too long: ${Buffer.byteLength(backupFilename, "utf8")} bytes`,
+  );
+  assert.equal(fake.proposals[fake.proposals.length - 1], null);
+  assert.equal(fs.readFileSync(targetAbs, "utf8"), newContent);
 });

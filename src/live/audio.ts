@@ -142,6 +142,7 @@ export class VoiceAudio {
     if (this.captureCtx.state === "suspended") {
       await this.captureCtx.resume();
     }
+    if (this.stopped || !this.captureCtx) return;
 
     const source = this.captureCtx.createMediaStreamSource(this.stream);
     const silentGain = this.captureCtx.createGain();

@@ -132,8 +132,8 @@ export async function search_content(
     return { results: [] };
   }
 
-  const from = params.from ?? "0000-01-01";
-  const to = params.to ?? "9999-12-31";
+  const from = params.from || "0000-01-01";
+  const to = params.to || "9999-12-31";
 
   const allFiles = await io.listMarkdown();
   const { allowed } = partitionNotes(allFiles, excludedFolders);

@@ -23,7 +23,7 @@ export interface Host {
   setMode(mode: VoiceMode): void;
   getMode(): VoiceMode;
   showSources(paths: string[]): void;
-  showProposal(proposal: EditProposalPreview): void;
+  showProposal(proposal: EditProposalPreview | null): void;
   endConversation(): void;
 }
 
@@ -237,7 +237,6 @@ export class ToolDispatcher {
   private readonly excludedFolders: readonly string[];
   private readonly host: Host;
   private readonly editSession: EditSession;
-  private currentNote: string | null = null;
   private transcriptBuffer = "";
 
   constructor(
@@ -299,10 +298,15 @@ export class ToolDispatcher {
           return result;
         }
 
-        case "apply_edit":
-          return await this.editSession.apply_edit({
+        case "apply_edit": {
+          const result = await this.editSession.apply_edit({
             proposalId: asString(args.proposalId, "proposalId"),
           });
+          if ("ok" in result && result.ok) {
+            this.host.showProposal(null);
+          }
+          return result;
+        }
 
         case "undo_last_edit":
           return await this.editSession.undo_last_edit();
@@ -320,7 +324,6 @@ export class ToolDispatcher {
           }
 
           await this.host.openNote(resolved.file.path);
-          this.currentNote = resolved.file.path;
           return {
             ok: true,
             path: resolved.file.path,
@@ -330,7 +333,7 @@ export class ToolDispatcher {
         }
 
         case "get_current_note": {
-          const path = this.currentNote ?? this.host.currentNotePath();
+          const path = this.host.currentNotePath();
           if (!path) {
             return { error: "none" };
           }
@@ -361,7 +364,15 @@ export class ToolDispatcher {
 
         case "show_sources": {
           const paths = asStringArray(args.paths, "paths");
-          const filtered = paths.filter((p) => !isExcluded(p, this.excludedFolders));
+          const allFiles = await this.io.listMarkdown();
+          const { allowed, excluded } = partitionNotes(allFiles, this.excludedFolders);
+          const filtered: string[] = [];
+          for (const p of paths) {
+            const resolved = resolveNote(p, allowed, excluded);
+            if (resolved.status === "found") {
+              filtered.push(resolved.file.path);
+            }
+          }
           this.host.showSources(filtered);
           return { ok: true, paths: filtered };
         }

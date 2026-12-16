@@ -206,6 +206,12 @@ export default class ObsidianVoicePlugin extends Plugin {
     this.statusBarEl = this.addStatusBarItem();
     this.updateStatusBar();
 
+    this.registerEvent(
+      this.app.workspace.on("file-open", (f) => {
+        if (f) this.lastOpenedNotePath = f.path;
+      }),
+    );
+
     this.addSettingTab(new ObsidianVoiceSettingTab(this.app, this));
   }
 
@@ -312,7 +318,7 @@ export default class ObsidianVoicePlugin extends Plugin {
     }
   }
 
-  private showProposal(proposal: EditProposalPreview): void {
+  private showProposal(proposal: EditProposalPreview | null): void {
     this.viewState.proposal = proposal;
     for (const view of this.getOpenViews()) {
       view.setProposal(proposal);
@@ -334,7 +340,6 @@ export default class ObsidianVoicePlugin extends Plugin {
       return;
     }
 
-    this.lastOpenedNotePath = null;
     this.viewState.status = "連線中...";
     this.viewState.mode = this.mode;
     this.viewState.transcripts = [];
@@ -342,18 +347,15 @@ export default class ObsidianVoicePlugin extends Plugin {
     this.viewState.sources = [];
     this.viewState.proposal = null;
 
-    await this.ensureViewOpen();
-    for (const view of this.getOpenViews()) {
-      view.resetForNewSession(this.mode);
-    }
-
     const host: Host = {
       openNote: async (notePath: string) => {
         const file = this.app.vault.getAbstractFileByPath(normalizePath(notePath));
         if (!(file instanceof TFile)) {
           throw new Error(`找不到筆記：${notePath}`);
         }
-        await this.app.workspace.getLeaf(false).openFile(file);
+        const ws = this.app.workspace;
+        const leaf = ws.getMostRecentLeaf(ws.rootSplit) ?? ws.getLeaf("tab");
+        await leaf.openFile(file);
         this.lastOpenedNotePath = file.path;
       },
       currentNotePath: () =>
@@ -361,7 +363,7 @@ export default class ObsidianVoicePlugin extends Plugin {
       setMode: (mode: VoiceMode) => this.setMode(mode),
       getMode: () => this.mode,
       showSources: (paths: string[]) => this.showSources(paths),
-      showProposal: (proposal: EditProposalPreview) => this.showProposal(proposal),
+      showProposal: (proposal: EditProposalPreview | null) => this.showProposal(proposal),
       endConversation: () => {
         this.stopSession("對話已結束", false);
       },
@@ -409,6 +411,13 @@ export default class ObsidianVoicePlugin extends Plugin {
     sessionRef = session;
     this.session = session;
     this.updateStatusBar();
+
+    await this.ensureViewOpen();
+    if (this.session !== sessionRef) return;
+    for (const view of this.getOpenViews()) {
+      view.resetForNewSession(this.mode);
+    }
+
     await session.start();
   }
 

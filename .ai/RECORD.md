@@ -36,6 +36,11 @@ Verification: Not applicable (decision).
 ## Recent completed work
 
 - Date: 2026-12-17
+  Outcome: Step 3 review fixes by Gemini (conversation `611a8443-c2a2-470c-a1f5-9c5759cbd974`): `open_note` uses `getMostRecentLeaf(rootSplit)` (not the side panel); "current note" tracked by `file-open` event, dispatcher cache removed; backup name `<ts>-<seq>--<basename ≤40 chars>.bak` (was full encoded path, >255 bytes for long Chinese paths); tool calls run on a separate `toolQueue`; start/stop race guards; 10 s silence end timer starts at the `turnComplete` after the 「要結束了嗎」 prompt; status 「對話中」 after mic capture starts; `show_sources` resolves names and drops excluded; empty `from`/`to` ignored; proposal panel cleared after `apply_edit`.
+  Verification: 16/16 tests, build OK. Mutations: old backup name fails T9; old `show_sources` filter fails T8. Obsidian leaf behavior, race fixes and silence timing are not verified (manual only).
+  Open: search latency on `Robert_OB` (2,713 notes, sequential reads) against the AC-C-2 5 s limit, to measure in Step 4.
+
+- Date: 2026-12-17
   Outcome: M1 Step 3 by Gemini (conversation `0b650b3e-8ea8-41e6-971d-e8548296f777`): `src/live/dispatch.ts` (12 tool declarations, `ToolDispatcher`, `Host` interface, transcript buffer cleared on `turnComplete` and on each new proposal), `src/live/audio.ts` (16 kHz capture via AudioWorklet with ScriptProcessor fallback, 24 kHz playback, `stopPlayback` on interrupt), `src/live/gemini-live.ts` (`LiveSession`, no reconnect; 120 s + 10 s silence timer), `src/live/prompt.ts`, `src/view.ts` (right-side panel), `src/main.ts` (settings, ribbon, status bar, Obsidian `VaultIO`, backups in `<plugin dir>/backups`). `npm run link` symlinks the build into `test-vault/.obsidian/plugins/obsidian-voice/`; `.gitignore` now ignores all of `test-vault/.obsidian/`.
   Verification: `npm test && npm run build` plus link checks passed (12/12). Mutation: removing the transcript-buffer clear on proposal fails 1 test. Audio, WebSocket and UI are not verified (manual only).
 

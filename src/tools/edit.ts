@@ -143,8 +143,8 @@ export class EditSession {
 
     const timestamp = Date.now();
     const seq = ++this.backupCounter;
-    const encodedPath = encodeURIComponent(proposal.path);
-    const backupPath = `${this.backupDir}/${timestamp}-${seq}--${encodedPath}.bak`;
+    const name = Array.from(basenameNoExt(proposal.path)).slice(0, 40).join("");
+    const backupPath = `${this.backupDir}/${timestamp}-${seq}--${name}.bak`;
 
     await this.io.write(backupPath, proposal.oldContent);
     await this.io.write(proposal.path, proposal.newContent);
