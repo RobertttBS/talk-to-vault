@@ -1,0 +1,371 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { EditSession } from "../src/tools/edit.ts";
+import {
+  get_links,
+  read_note,
+  search_content,
+  search_titles,
+} from "../src/tools/search.ts";
+import { noteDate } from "../src/tools/vault.ts";
+import { createTempVaultCopy, hashVaultFiles } from "./node-vault-io.ts";
+
+const EXCLUDED = ["Private"];
+const BACKUP_DIR = ".obsidian/plugins/obsidian-voice/backups";
+
+test("1. Excluded folders: 4 search tools leak no private content, paths, or canaries", async (t) => {
+  const { io, vaultDir, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  const outputs = [
+    await search_content(io, EXCLUDED, { keywords: ["年終獎金"] }),
+    await search_content(io, EXCLUDED, { keywords: ["咖啡"] }),
+    await search_content(io, EXCLUDED, { keywords: ["CANARY"] }),
+    await search_titles(io, EXCLUDED, { query: "薪資與獎金" }),
+    await get_links(io, EXCLUDED, { path: "DailyNotes/2026-W50.md" }),
+    await read_note(io, EXCLUDED, { path: "Private/薪資與獎金.md" }),
+  ];
+
+  const serialized = JSON.stringify(outputs);
+  for (const forbidden of [
+    "CANARY-PRIVATE-SALARY-7F3A",
+    "CANARY-PRIVATE-HEALTH-91C2",
+    "Private/",
+    "薪資與獎金",
+    "健康檢查",
+  ]) {
+    assert.equal(
+      serialized.includes(forbidden),
+      false,
+      `Output leaked forbidden string: ${forbidden}`,
+    );
+  }
+
+  // Note: DailyNotes/2026-W50.md (non-excluded) contains "[[薪資與獎金]]",
+  // so searching "獎金" matches only 2026-W50.md and never Private/薪資與獎金.md.
+  const bonusRes = await search_content(io, EXCLUDED, { keywords: ["獎金"] });
+  assert.deepEqual(
+    bonusRes.results.map((r) => r.path),
+    ["DailyNotes/2026-W50.md"],
+  );
+  assert.equal(JSON.stringify(bonusRes).includes("CANARY-PRIVATE-SALARY-7F3A"), false);
+  assert.equal(JSON.stringify(bonusRes).includes("Private/"), false);
+
+  const coffeeRes = outputs[1] as { results: { path: string }[] };
+  assert.ok(coffeeRes.results.some((r) => r.path === "Notes/咖啡沖煮參數.md"));
+
+  // read_note on excluded note returns { error: "excluded" }
+  assert.deepEqual(
+    await read_note(io, EXCLUDED, { path: "Private/薪資與獎金.md" }),
+    { error: "excluded" },
+  );
+  assert.deepEqual(
+    await read_note(io, EXCLUDED, { path: "健康檢查 2026" }),
+    { error: "excluded" },
+  );
+
+  // search_titles matching excluded filename sets excludedMatch: true without leaking name/path
+  const titleRes = await search_titles(io, EXCLUDED, { query: "健康檢查" });
+  assert.deepEqual(titleRes, { results: [], excludedMatch: true });
+
+  // propose_edit and apply_edit on excluded note are rejected and leave file unchanged
+  const privateAbs = path.join(vaultDir, "Private/薪資與獎金.md");
+  const originalBytes = fs.readFileSync(privateAbs);
+  const session = new EditSession(io, EXCLUDED, BACKUP_DIR);
+
+  const propRes = await session.propose_edit({
+    path: "Private/薪資與獎金.md",
+    newContent: "hacked",
+  });
+  assert.deepEqual(propRes, { error: "excluded" });
+
+  const applyRes = await session.apply_edit({ proposalId: "non-existent" });
+  assert.equal("error" in applyRes, true);
+  assert.deepEqual(fs.readFileSync(privateAbs), originalBytes);
+
+  // Segment-level matching: PrivateNotes/ must NOT be excluded by "Private"
+  await io.write("PrivateNotes/公開筆記.md", "# 公開筆記\n\n這是 PrivateNotes 的內容。");
+  const segTitle = await search_titles(io, EXCLUDED, { query: "公開筆記" });
+  assert.deepEqual(segTitle.results, [
+    { path: "PrivateNotes/公開筆記.md", name: "公開筆記", matchedOn: "name" },
+  ]);
+  const segRead = await read_note(io, EXCLUDED, { path: "PrivateNotes/公開筆記.md" });
+  assert.ok("content" in segRead);
+});
+
+test("2. EditSession: propose, confirmation gate, backup, undo, single-use, conflict, and pruneBackups", async (t) => {
+  const { io, vaultDir, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  const targetRel = "Notes/會議紀錄 - 韌體週會.md";
+  const targetAbs = path.join(vaultDir, targetRel);
+  const originalBytes = fs.readFileSync(targetAbs);
+  const originalText = originalBytes.toString("utf8");
+  const otherHashesBefore = hashVaultFiles(vaultDir, [targetRel]);
+
+  const session = new EditSession(io, EXCLUDED, BACKUP_DIR);
+
+  // Confirm spoken BEFORE propose_edit must not count
+  session.onUserTranscript("確認");
+  const prop1 = await session.propose_edit({
+    path: targetRel,
+    newContent: "# 會議紀錄\n\n- 重點 1\n",
+  });
+  assert.ok("proposalId" in prop1);
+  assert.deepEqual(fs.readFileSync(targetAbs), originalBytes);
+
+  // Reject when no post-proposal confirmation
+  const rNoConfirm = await session.apply_edit({ proposalId: prop1.proposalId });
+  assert.deepEqual(rNoConfirm, { error: "not_confirmed" });
+  assert.deepEqual(fs.readFileSync(targetAbs), originalBytes);
+
+  // Saying "不要" still rejects
+  session.onUserTranscript("不要");
+  const rRejected = await session.apply_edit({ proposalId: prop1.proposalId });
+  assert.deepEqual(rRejected, { error: "not_confirmed" });
+  assert.deepEqual(fs.readFileSync(targetAbs), originalBytes);
+
+  // Saying "確認" after proposal allows apply_edit
+  session.onUserTranscript("好，確認");
+  const apply1 = await session.apply_edit({ proposalId: prop1.proposalId });
+  assert.ok("ok" in apply1 && apply1.ok);
+  assert.equal(fs.readFileSync(targetAbs, "utf8"), "# 會議紀錄\n\n- 重點 1\n");
+
+  // Backup file exists and matches original bytes
+  const backupAbs = path.join(vaultDir, apply1.backupPath);
+  assert.equal(fs.existsSync(backupAbs), true);
+  assert.deepEqual(fs.readFileSync(backupAbs), originalBytes);
+
+  // All other files in vault remain unchanged (AC-S4-6)
+  assert.deepEqual(hashVaultFiles(vaultDir, [targetRel]), otherHashesBefore);
+
+  // Same proposalId cannot be applied twice
+  const applyTwice = await session.apply_edit({ proposalId: prop1.proposalId });
+  assert.deepEqual(applyTwice, { error: "proposal_already_used" });
+
+  // Undo restores byte-for-byte original content
+  const undo1 = await session.undo_last_edit();
+  assert.deepEqual(undo1, { ok: true, path: targetRel });
+  assert.deepEqual(fs.readFileSync(targetAbs), originalBytes);
+  assert.deepEqual(hashVaultFiles(vaultDir, [targetRel]), otherHashesBefore);
+
+  // Nothing left to undo
+  assert.deepEqual(await session.undo_last_edit(), { error: "nothing_to_undo" });
+
+  // "confirm" (case-insensitive) also works
+  const prop2 = await session.propose_edit({
+    path: targetRel,
+    newContent: `${originalText}\n## 補充\n`,
+  });
+  assert.ok("proposalId" in prop2);
+  session.onUserTranscript("Yes, Confirm please");
+  const apply2 = await session.apply_edit({ proposalId: prop2.proposalId });
+  assert.ok("ok" in apply2 && apply2.ok);
+  assert.equal(fs.readFileSync(targetAbs, "utf8"), `${originalText}\n## 補充\n`);
+
+  // External file change invalidates proposal
+  const prop3 = await session.propose_edit({
+    path: targetRel,
+    newContent: "new content",
+  });
+  assert.ok("proposalId" in prop3);
+  fs.writeFileSync(targetAbs, "externally modified", "utf8");
+  session.onUserTranscript("確認");
+  const apply3 = await session.apply_edit({ proposalId: prop3.proposalId });
+  assert.deepEqual(apply3, { error: "content_changed" });
+  assert.equal(fs.readFileSync(targetAbs, "utf8"), "externally modified");
+
+  // Backup directory inside .obsidian/ never appears in search results
+  const searchLeak = await search_content(io, EXCLUDED, { keywords: ["貪婪", "greedy"] });
+  for (const item of searchLeak.results) {
+    assert.equal(item.path.includes(".obsidian"), false);
+  }
+
+  // pruneBackups deletes backups > 7 days old and keeps <= 7 days
+  const now = Date.now();
+  const dayMs = 86_400_000;
+  const oldBackup = `${BACKUP_DIR}/${now - 8 * dayMs}-99--old.bak`;
+  const freshBackup = `${BACKUP_DIR}/${now - 6 * dayMs}-100--fresh.bak`;
+  await io.write(oldBackup, "old");
+  await io.write(freshBackup, "fresh");
+
+  await session.pruneBackups(now);
+  assert.equal(await io.exists(oldBackup), false);
+  assert.equal(await io.exists(freshBackup), true);
+  assert.equal(await io.exists(apply1.backupPath), true);
+});
+
+test("3. noteDate rules (spec 11.2)", async (t) => {
+  const { vaultDir, io, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  assert.deepEqual(noteDate("DailyNotes/2026-12-09.md", 0), {
+    start: "2026-12-09",
+    end: "2026-12-09",
+  });
+  assert.deepEqual(noteDate("DailyNotes/2026-12-11 淺談記憶體產業.md", 0), {
+    start: "2026-12-11",
+    end: "2026-12-11",
+  });
+  assert.deepEqual(noteDate("DailyNotes/20261204 - 樹莓派跑 Zephyr 的方式.md", 0), {
+    start: "2026-12-04",
+    end: "2026-12-04",
+  });
+  assert.deepEqual(noteDate("DailyNotes/2026-W50.md", 0), {
+    start: "2026-12-07",
+    end: "2026-12-13",
+  });
+  assert.deepEqual(noteDate("DailyNotes/2026-W01.md", 0), {
+    start: "2025-12-29",
+    end: "2026-01-04",
+  });
+
+  // Undated note uses local mtime set explicitly via fs.utimesSync
+  const gitNoteRel = "Notes/Git 常用指令.md";
+  const gitNoteAbs = path.join(vaultDir, gitNoteRel);
+  const customTime = new Date(2026, 10, 15, 14, 30, 0); // 2026-11-15 local time
+  fs.utimesSync(gitNoteAbs, customTime, customTime);
+
+  const files = await io.listMarkdown();
+  const gitEntry = files.find((f) => f.path === gitNoteRel);
+  assert.ok(gitEntry);
+  assert.deepEqual(noteDate(gitEntry.path, gitEntry.mtime), {
+    start: "2026-11-15",
+    end: "2026-11-15",
+  });
+});
+
+test("4. search_content date range, snippet length, and max 10 results (AC-S1-6)", async (t) => {
+  const { vaultDir, io, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  // Set undated notes' mtime outside W50/W51 so test-vault undated notes don't bleed into ranges
+  const oldTime = new Date(2026, 10, 1, 12, 0, 0);
+  for (const entry of await io.listMarkdown()) {
+    if (!entry.path.startsWith("DailyNotes/")) {
+      fs.utimesSync(path.join(vaultDir, entry.path), oldTime, oldTime);
+    }
+  }
+
+  const w50 = await search_content(io, EXCLUDED, {
+    keywords: ["FreeRTOS"],
+    from: "2026-12-07",
+    to: "2026-12-13",
+  });
+  const w50Paths = w50.results.map((r) => r.path);
+  assert.equal(w50Paths.includes("DailyNotes/2026-12-09.md"), true);
+  assert.equal(w50Paths.includes("DailyNotes/2026-W50.md"), true);
+  assert.equal(w50Paths.includes("DailyNotes/2026-12-02.md"), false);
+  assert.equal(w50Paths.includes("DailyNotes/2026-12-14.md"), false);
+
+  const w51 = await search_content(io, EXCLUDED, {
+    keywords: ["FreeRTOS"],
+    from: "2026-12-14",
+    to: "2026-12-20",
+  });
+  const w51Paths = w51.results.map((r) => r.path);
+  assert.equal(w51Paths.includes("DailyNotes/2026-12-09.md"), false);
+  assert.equal(w51Paths.includes("DailyNotes/2026-12-14.md"), true);
+
+  // Verify snippet length limit (~300 chars, <= 350) and max 10 results
+  const longText = `${"A".repeat(500)} NEEDLE_TOKEN ${"B".repeat(500)}`;
+  for (let i = 1; i <= 12; i++) {
+    await io.write(`Notes/Extra-${i}.md`, longText);
+  }
+  const many = await search_content(io, EXCLUDED, { keywords: ["NEEDLE_TOKEN"] });
+  assert.equal(many.results.length, 10);
+  for (const r of many.results) {
+    assert.ok(r.snippet.length <= 350, `Snippet too long: ${r.snippet.length}`);
+    assert.ok(r.snippet.includes("NEEDLE_TOKEN"));
+  }
+});
+
+test("5. search_titles aliases, headings, tags, and read_note ambiguity", async (t) => {
+  const { io, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  const aliasRes = await search_titles(io, EXCLUDED, { query: "FreeRTOS scheduler" });
+  assert.deepEqual(aliasRes.results, [
+    { path: "Notes/FreeRTOS 排程器.md", name: "FreeRTOS 排程器", matchedOn: "alias" },
+  ]);
+
+  const rbRes = await search_titles(io, EXCLUDED, { query: "ring buffer" });
+  assert.equal(rbRes.results.length, 2);
+  assert.deepEqual(
+    rbRes.results.map((r) => r.path).sort(),
+    ["Notes/Ring Buffer 設計.md", "Notes/UART 驅動的 ring buffer 實作.md"],
+  );
+
+  // Frontmatter YAML list syntax (`key:\n  - a`), heading, and inline #tag
+  await io.write(
+    "Notes/TagTest.md",
+    "---\ntags:\n  - embedded-c\naliases:\n  - Custom Alias\n---\n# Main Section\n\nBody with #inline-tag here.\n",
+  );
+  const tagFm = await search_titles(io, EXCLUDED, { query: "embedded-c" });
+  assert.deepEqual(tagFm.results, [
+    { path: "Notes/TagTest.md", name: "TagTest", matchedOn: "tag" },
+  ]);
+  const tagInline = await search_titles(io, EXCLUDED, { query: "#inline-tag" });
+  assert.deepEqual(tagInline.results, [
+    { path: "Notes/TagTest.md", name: "TagTest", matchedOn: "tag" },
+  ]);
+  const headingMatch = await search_titles(io, EXCLUDED, { query: "Main Section" });
+  assert.deepEqual(headingMatch.results, [
+    { path: "Notes/TagTest.md", name: "TagTest", matchedOn: "heading" },
+  ]);
+
+  // Ambiguous read_note
+  await io.write("DailyNotes/咖啡沖煮參數.md", "# 重複名稱\n");
+  const ambig = await read_note(io, EXCLUDED, { path: "咖啡沖煮參數" });
+  assert.equal("error" in ambig && ambig.error, "ambiguous");
+  if ("candidates" in ambig) {
+    assert.deepEqual(ambig.candidates.sort(), [
+      "DailyNotes/咖啡沖煮參數.md",
+      "Notes/咖啡沖煮參數.md",
+    ]);
+  }
+});
+
+test("6. get_links outgoing, incoming, alias/heading syntax, and unresolved", async (t) => {
+  const { io, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  const w50Links = await get_links(io, EXCLUDED, { path: "DailyNotes/2026-W50.md" });
+  assert.ok("outgoing" in w50Links);
+  assert.equal(w50Links.outgoing.includes("DailyNotes/2026-12-09.md"), true);
+  assert.equal(
+    w50Links.outgoing.includes("DailyNotes/2026-12-11 淺談記憶體產業.md"),
+    true,
+  );
+  assert.equal(
+    w50Links.outgoing.includes("Notes/UART 驅動的 ring buffer 實作.md"),
+    true,
+  );
+  assert.equal(w50Links.outgoing.includes("Private/薪資與獎金.md"), false);
+  assert.equal(w50Links.unresolved.includes("薪資與獎金"), false);
+
+  const freertosLinks = await get_links(io, EXCLUDED, { path: "Notes/FreeRTOS 排程器.md" });
+  assert.ok("incoming" in freertosLinks);
+  assert.deepEqual(freertosLinks.incoming.sort(), [
+    "DailyNotes/2026-12-02.md",
+    "DailyNotes/2026-12-09.md",
+    "DailyNotes/2026-12-14.md",
+    "Notes/Zephyr 入門.md",
+    "Notes/讀書清單.md",
+  ]);
+
+  // [[target|別名]], [[target#標題]], and unresolved
+  await io.write(
+    "Notes/LinkSyntax.md",
+    "See [[咖啡沖煮參數|Coffee]], [[DMA 傳輸筆記#基本概念]], and [[不存在的筆記]].\n",
+  );
+  const syntaxLinks = await get_links(io, EXCLUDED, { path: "Notes/LinkSyntax.md" });
+  assert.ok("outgoing" in syntaxLinks);
+  assert.deepEqual(syntaxLinks.outgoing.sort(), [
+    "Notes/DMA 傳輸筆記.md",
+    "Notes/咖啡沖煮參數.md",
+  ]);
+  assert.deepEqual(syntaxLinks.unresolved, ["不存在的筆記"]);
+});

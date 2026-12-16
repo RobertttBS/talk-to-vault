@@ -1,1 +1,3 @@
 test-vault/.obsidian/plugins/*/data.json
+node_modules/
+main.js
