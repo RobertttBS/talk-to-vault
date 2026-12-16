@@ -199,7 +199,7 @@ export class VoiceAudio {
         return;
       } catch (err) {
         console.warn(
-          "[obsidian-voice] AudioWorklet addModule failed, falling back to ScriptProcessorNode:",
+          "[talk-to-vault] AudioWorklet addModule failed, falling back to ScriptProcessorNode:",
           err,
         );
       } finally {
@@ -207,7 +207,7 @@ export class VoiceAudio {
       }
     } else {
       console.warn(
-        "[obsidian-voice] AudioWorklet unavailable, falling back to ScriptProcessorNode.",
+        "[talk-to-vault] AudioWorklet unavailable, falling back to ScriptProcessorNode.",
       );
     }
 

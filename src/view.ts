@@ -2,7 +2,7 @@ import { ItemView, WorkspaceLeaf } from "obsidian";
 import type { EditProposalPreview } from "./live/dispatch.ts";
 import type { VoiceMode } from "./live/prompt.ts";
 
-export const VIEW_TYPE_VOICE = "obsidian-voice-view";
+export const VIEW_TYPE_VOICE = "talk-to-vault-view";
 
 export interface TranscriptEntry {
   speaker: "user" | "ai";
@@ -48,7 +48,7 @@ export class VoiceView extends ItemView {
   }
 
   getDisplayText(): string {
-    return "Obsidian Voice";
+    return "Talk to Vault";
   }
 
   getIcon(): string {
@@ -77,7 +77,7 @@ export class VoiceView extends ItemView {
     root.style.gap = "12px";
 
     const header = root.createEl("div");
-    header.createEl("h4", { text: "Obsidian Voice" });
+    header.createEl("h4", { text: "Talk to Vault" });
     this.statusEl = header.createEl("div");
     this.modeEl = header.createEl("div");
     this.updateHeader();

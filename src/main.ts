@@ -167,7 +167,7 @@ export default class ObsidianVoicePlugin extends Plugin {
   private lastOpenedNotePath: string | null = null;
 
   private get backupDir(): string {
-    const dir = this.manifest.dir ?? ".obsidian/plugins/obsidian-voice";
+    const dir = this.manifest.dir ?? ".obsidian/plugins/talk-to-vault";
     return normalizePath(`${dir}/backups`);
   }
 
@@ -183,7 +183,7 @@ export default class ObsidianVoicePlugin extends Plugin {
       this.backupDir,
     );
     void pruneSession.pruneBackups().catch((err) => {
-      console.warn("[obsidian-voice] pruneBackups failed:", err);
+      console.warn("[talk-to-vault] pruneBackups failed:", err);
     });
 
     this.registerView(
@@ -336,7 +336,7 @@ export default class ObsidianVoicePlugin extends Plugin {
   private async startSession(): Promise<void> {
     const apiKey = this.settings.apiKey.trim();
     if (!apiKey) {
-      new Notice("請先在 Obsidian Voice 設定頁填入 Gemini API Key");
+      new Notice("請先在 Talk to Vault 設定頁填入 Gemini API Key");
       return;
     }
 

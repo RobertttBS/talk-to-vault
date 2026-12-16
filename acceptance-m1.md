@@ -12,14 +12,14 @@
    ```bash
    npm run build && npm run link
    ```
-3. 在 Obsidian 開啟 `test-vault`，啟用社群外掛 `obsidian-voice`。
+3. 在 Obsidian 開啟 `test-vault`，啟用社群外掛 `talk-to-vault`。
 4. 設定頁：填入 API key；「排除資料夾」填 `Private`。
 5. 今天不是 2026-12-17 時，AC-S1-6 必須說絕對日期（12 月 7 日到 13 日）。
 
 檢查檔案狀態的指令：
 
 - 檔案變更：`git status --short test-vault`（備份在 `.obsidian/` 內，已被 git 忽略，不會出現）。
-- 備份檔：`ls test-vault/.obsidian/plugins/obsidian-voice/backups/`
+- 備份檔：`ls test-vault/.obsidian/plugins/talk-to-vault/backups/`
 
 ## 1. 門檻
 

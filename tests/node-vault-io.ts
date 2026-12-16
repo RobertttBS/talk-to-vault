@@ -80,7 +80,7 @@ export function createTempVaultCopy(): {
   cleanup: () => void;
 } {
   const srcVault = path.resolve(process.cwd(), "test-vault");
-  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), "obsidian-voice-test-"));
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), "talk-to-vault-test-"));
   const vaultDir = path.join(tmpBase, "vault");
   fs.cpSync(srcVault, vaultDir, { recursive: true });
 

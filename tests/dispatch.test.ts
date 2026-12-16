@@ -9,7 +9,7 @@ import type { VoiceMode } from "../src/live/prompt.ts";
 import { createTempVaultCopy } from "./node-vault-io.ts";
 
 const EXCLUDED = ["Private"];
-const BACKUP_DIR = ".obsidian/plugins/obsidian-voice/backups";
+const BACKUP_DIR = ".obsidian/plugins/talk-to-vault/backups";
 
 interface FakeHostState {
   host: Host;

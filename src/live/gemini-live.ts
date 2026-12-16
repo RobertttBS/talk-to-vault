@@ -127,7 +127,7 @@ export class LiveSession {
       this.messageQueue = this.messageQueue
         .then(() => this.handleMessage(ev.data))
         .catch((err) => {
-          console.error("[obsidian-voice] Failed handling WS message:", err);
+          console.error("[talk-to-vault] Failed handling WS message:", err);
         });
     };
 
@@ -152,7 +152,7 @@ export class LiveSession {
     try {
       msg = JSON.parse(raw) as GeminiServerMessage;
     } catch (err) {
-      console.warn("[obsidian-voice] Non-JSON message from Gemini Live:", err);
+      console.warn("[talk-to-vault] Non-JSON message from Gemini Live:", err);
       return;
     }
 
@@ -238,11 +238,11 @@ export class LiveSession {
 
     if (msg.toolCall?.functionCalls && msg.toolCall.functionCalls.length > 0) {
       const calls = msg.toolCall.functionCalls;
-      for (const fc of calls) console.log("[obsidian-voice] tool call:", fc.name, JSON.stringify(fc.args));
+      for (const fc of calls) console.log("[talk-to-vault] tool call:", fc.name, JSON.stringify(fc.args));
       this.toolQueue = this.toolQueue
         .then(() => this.handleToolCalls(calls))
         .catch((err) => {
-          console.error("[obsidian-voice] Failed handling tool calls:", err);
+          console.error("[talk-to-vault] Failed handling tool calls:", err);
         });
     }
   }

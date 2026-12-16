@@ -13,7 +13,7 @@ import { noteDate } from "../src/tools/vault.ts";
 import { createTempVaultCopy, hashVaultFiles } from "./node-vault-io.ts";
 
 const EXCLUDED = ["Private"];
-const BACKUP_DIR = ".obsidian/plugins/obsidian-voice/backups";
+const BACKUP_DIR = ".obsidian/plugins/talk-to-vault/backups";
 
 test("1. Excluded folders: 4 search tools leak no private content, paths, or canaries", async (t) => {
   const { io, vaultDir, cleanup } = createTempVaultCopy();

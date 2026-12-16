@@ -36,6 +36,10 @@ Verification: Not applicable (decision).
 ## Recent completed work
 
 - Date: 2026-12-17
+  Outcome: Renamed plugin to `Talk to Vault` (id `talk-to-vault`): Obsidian manifest rules forbid "Obsidian" in `id` and `name` (Reference/Manifest page). Checked the community directory (11,779 plugins): name and id unused; similar voice plugins are VozNotas, StepVox, Tyto. Changed manifest, package files, view type/title, log prefix `[talk-to-vault]`, test backup paths, `acceptance-m1.md`, `spec.md` title. Local `test-vault/.obsidian/plugins/obsidian-voice/` moved to `talk-to-vault/` (keeps `data.json` and backups). Older entries and `plan-m1.md` keep the old name as history. Open for listing: README must disclose network use (Gemini API), per Developer policies.
+  Verification: 17/17 tests, build OK, link OK (`community-plugins.json` lists `talk-to-vault`). User checked in Obsidian after rename: OK.
+
+- Date: 2026-12-17
   Outcome: Step 4 manual run, S4 edit: user said 「確認」 three times; AI kept saying the system did not receive it. User screenshot shows the input transcription as Simplified 「确认」; `EditSession.onUserTranscript` matched only Traditional 「確認」 or `confirm`, so `apply_edit` returned `not_confirmed`. Fix by Claude (1 line): match `/確認|确认|confirm/i`.
   Verification: 17/17 tests (test 2 adds a 「确认。」 case), build OK; mutation (old regex) fails 1 test. User retest in Obsidian: all S4 cases passed.
 
