@@ -10,7 +10,7 @@ const WS_BASE_URL =
 const SILENCE_PROMPT_MS = 120_000;
 const SILENCE_END_MS = 10_000;
 const SILENCE_SYSTEM_MESSAGE =
-  "（系統訊息：使用者已沉默 2 分鐘。請只問使用者：要結束了嗎？）";
+  "(System message: the user has been silent for 2 minutes. Only ask the user, in their language, whether they want to end the session.)";
 
 export interface LiveSessionOptions {
   apiKey: string;
@@ -86,14 +86,14 @@ export class LiveSession {
   async start(): Promise<void> {
     if (this.stopped) return;
     this.audio.preparePlayback();
-    this.options.onStatus("連線中...");
+    this.options.onStatus("Connecting...");
 
     const url = `${WS_BASE_URL}?key=${encodeURIComponent(this.options.apiKey)}`;
     let ws: WebSocket;
     try {
       ws = new WebSocket(url);
     } catch (err) {
-      this.stop(`WebSocket 建立失敗：${String(err)}`);
+      this.stop(`WebSocket failed to open: ${String(err)}`);
       return;
     }
     this.ws = ws;
@@ -133,14 +133,14 @@ export class LiveSession {
 
     ws.onerror = () => {
       if (!this.stopped) {
-        this.options.onStatus("WebSocket 連線錯誤");
+        this.options.onStatus("WebSocket connection error");
       }
     };
 
     ws.onclose = (ev: CloseEvent) => {
       if (this.stopped) return;
       const reasonText = ev.reason ? ` (${ev.reason})` : "";
-      const summary = `連線已關閉：code=${ev.code}${reasonText}`;
+      const summary = `Connection closed: code=${ev.code}${reasonText}`;
       this.stop(summary);
     };
   }
@@ -170,10 +170,10 @@ export class LiveSession {
           });
         });
         if (this.stopped) return;
-        this.options.onStatus("對話中");
+        this.options.onStatus("In session");
         this.resetSilenceTimer();
       } catch (err) {
-        this.stop(`麥克風啟動失敗：${String(err)}`);
+        this.stop(`Microphone failed to start: ${String(err)}`);
       }
       return;
     }
@@ -182,7 +182,7 @@ export class LiveSession {
       const timeLeft = msg.goAway.timeLeft
         ? ` (timeLeft=${msg.goAway.timeLeft})`
         : "";
-      this.stop(`伺服器要求結束連線：goAway${timeLeft}`);
+      this.stop(`Server ended the session: goAway${timeLeft}`);
       return;
     }
 
@@ -229,7 +229,7 @@ export class LiveSession {
           this.awaitingSilenceReply = false;
           this.silenceEndTimer = setTimeout(() => {
             if (!this.stopped) {
-              this.stop("使用者沉默逾時，對話自動結束");
+              this.stop("Session ended after silence timeout");
             }
           }, SILENCE_END_MS);
         }
@@ -251,8 +251,12 @@ export class LiveSession {
     const functionResponses: Array<{
       id: string;
       name: string;
-      response: { result: object };
+      response: { result: object; replyLanguage?: string };
     }> = [];
+    const lang = this.options.dispatcher.replyLanguage;
+    const replyLanguage = lang
+      ? `The user is speaking ${lang}. Reply in ${lang}, whatever language this result is in.`
+      : undefined;
 
     for (const fc of calls) {
       if (this.stopped) return;
@@ -272,7 +276,7 @@ export class LiveSession {
       functionResponses.push({
         id: fc.id,
         name: fc.name,
-        response: { result },
+        response: { result, replyLanguage },
       });
     }
 
@@ -317,7 +321,7 @@ export class LiveSession {
     this.ws.send(JSON.stringify(payload));
   }
 
-  stop(reason = "對話已結束"): void {
+  stop(reason = "Session ended"): void {
     if (this.stopped) return;
     this.stopped = true;
     this.clearSilenceTimers();

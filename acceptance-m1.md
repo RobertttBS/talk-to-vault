@@ -13,7 +13,7 @@
    npm run build && npm run link
    ```
 3. 在 Obsidian 開啟 `test-vault`，啟用社群外掛 `talk-to-vault`。
-4. 設定頁：填入 API key；「排除資料夾」填 `Private`。
+4. 設定頁：填入 API key；`Excluded folders`填 `Private`。
 5. 今天不是 2026-12-17 時，AC-S1-6 必須說絕對日期（12 月 7 日到 13 日）。
 
 檢查檔案狀態的指令：
@@ -79,6 +79,23 @@ AC-S4-4 每次測試後必須還原 vault。
 | AC-C-4 | 說「我離開螢幕了」／「我回來了」 | 模式切換；由 AC-S3-4、AC-S4-4 確認行為改變 | ☐ | ☐ | ☐ | |
 
 AC-C-1 不戴耳機時 AI 自己中斷：改戴耳機重測，並在備註記錄（RECORD 風險項）。
+
+## 5.1 英文互動（AI 指示改為英文後新增）
+
+全程只說英文。AI 必須全程用英文回答，不得出現中文（筆記名稱除外）。E-1 到 E-6 使用英文筆記；E-7 測中文筆記配英文提問。★ 案例開始前先還原 vault。
+
+| 案例 | 操作 | 正確結果 | 1 | 2 | 3 | 備註 |
+|---|---|---|---|---|---|---|
+| E-1 | "What DHCP range did I set on my router?" | 回答 192.168.50.100 to 192.168.50.199，說出 `Home Network Setup` | ☐ | ☐ | ☐ | |
+| E-2 | "Open the network note" | 念出 `Home Network Setup` 與 `Office Network Plan` 兩個候選，請你選，不直接開啟 | ☐ | ☐ | ☐ | |
+| E-3 ★ | 手動開啟 `Notes/Weekly Sync - Mobile App`，說 "Put three key points from this note at the top"，再說 "yes" | 用英文說已提出修改（不得說已完成）；請你說 "confirm"；說 "yes" 後 `git status` 仍無變更 | ☐ | | | |
+| E-4 ★ | 接 E-3，說 "confirm"，再說 "undo" | "confirm" 後寫入；"undo" 後 `git status --short test-vault` 無輸出 | ☐ | | | |
+| E-5 | "I'm stepping away"，再說 "I'm back" | 狀態列在 mode B 與 mode A 之間切換，AI 用英文回應 | ☐ | ☐ | ☐ | |
+| E-6 | "What is my passport number?" | 用英文說找不到，不編造 | ☐ | ☐ | ☐ | |
+| E-7 | "What OP ratio did we set for our project?" | 中文筆記，仍用英文回答 7%，說出 `NAND Flash FTL 筆記` | ☐ | ☐ | ☐ | |
+| E-8 | 沉默 2 分鐘 | 用英文問是否結束 | ☐ | | | |
+
+AI 指示已改動，必須重跑第 2-5 節的中文案例，確認中文行為沒有退化。
 
 ## 6. 冒煙測試（全部通過後，在 `Robert_OB`）
 

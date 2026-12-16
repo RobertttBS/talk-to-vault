@@ -1,10 +1,10 @@
 export interface VaultIO {
-  listMarkdown(): Promise<{ path: string; mtime: number }[]>; // vault 相對路徑，'/' 分隔，不含 .obsidian/
+  listMarkdown(): Promise<{ path: string; mtime: number }[]>; // vault-relative, '/'-separated, excludes .obsidian/
   read(path: string): Promise<string>;
   write(path: string, data: string): Promise<void>;
   exists(path: string): Promise<boolean>;
-  listDir(dir: string): Promise<string[]>; // 用於備份目錄
-  remove(path: string): Promise<void>; // 用於刪除過期備份
+  listDir(dir: string): Promise<string[]>; // for the backup folder
+  remove(path: string): Promise<void>; // for deleting expired backups
 }
 
 export interface NoteEntry {

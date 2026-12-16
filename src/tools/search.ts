@@ -56,6 +56,8 @@ export type GetLinksResult =
 const SNIPPET_RADIUS = 150;
 const SNIPPET_LEN = 300;
 const MAX_CONTENT_RESULTS = 10;
+// Word separators for queries: whitespace, slash, and common punctuation.
+const SPLIT_RE = /[\s/\\,.;:!?()[\]{}"'`|]+/;
 
 function buildSnippet(content: string, hitIndex: number): string {
   if (content.length <= SNIPPET_LEN) {
@@ -85,16 +87,20 @@ export async function search_titles(
   const { allowed, excluded } = partitionNotes(allFiles, excludedFolders);
   const qLower = query.toLowerCase();
   const qTagLower = qLower.startsWith("#") ? qLower.slice(1) : qLower;
+  // Every word must appear, in any order: "NAN/FTL" and "NAND FTL" match "NAND Flash FTL 筆記".
+  const words = qLower.split(SPLIT_RE).filter(Boolean);
+  const hasAll = (text: string) => {
+    const t = text.toLowerCase();
+    return words.length > 0 && words.every((w) => t.includes(w));
+  };
 
   // Match excluded notes strictly by filename without reading their contents.
-  const excludedMatch = excluded.some((f) =>
-    basenameNoExt(f.path).toLowerCase().includes(qLower),
-  );
+  const excludedMatch = excluded.some((f) => hasAll(basenameNoExt(f.path)));
 
   const results: TitleSearchResultItem[] = [];
   for (const file of allowed) {
     const name = basenameNoExt(file.path);
-    if (name.toLowerCase().includes(qLower)) {
+    if (hasAll(name)) {
       results.push({ path: file.path, name, matchedOn: "name" });
       continue;
     }
@@ -102,9 +108,9 @@ export async function search_titles(
     const content = await io.read(file.path);
     const meta = parseNoteMetadata(content);
 
-    if (meta.aliases.some((a) => a.toLowerCase().includes(qLower))) {
+    if (meta.aliases.some(hasAll)) {
       results.push({ path: file.path, name, matchedOn: "alias" });
-    } else if (meta.headings.some((h) => h.toLowerCase().includes(qLower))) {
+    } else if (meta.headings.some(hasAll)) {
       results.push({ path: file.path, name, matchedOn: "heading" });
     } else if (
       qTagLower &&
@@ -125,11 +131,15 @@ export async function search_content(
   excludedFolders: readonly string[],
   params: { keywords: string[]; from?: string; to?: string },
 ): Promise<SearchContentResult> {
-  // Ignore spaces, hyphens and underscores: "OP比例" matches "OP 比例", "over provisioning" matches "Over-provisioning".
-  const keywords = params.keywords
-    .map((k) => Array.from(k.toLowerCase().replace(/[\s_-]+/g, "")))
-    .filter((chars) => chars.length > 0)
-    .map((chars) => new RegExp(chars.map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[\\s_-]*"), "g"));
+  // Split keywords into words ("OP ratio" -> "op", "ratio"); within a word ignore spaces, hyphens and
+  // underscores ("OP比例" matches "OP 比例"). Rank by distinct words matched, then by total hits.
+  const keywords = [
+    ...new Set(params.keywords.flatMap((k) => k.toLowerCase().split(SPLIT_RE)).filter(Boolean)),
+  ].map((w) => {
+    const body = Array.from(w.replace(/[_-]+/g, "")).map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[\\s_-]*");
+    // English words match from a word start only: "op" matches "OP 比例", not "cooperative".
+    return new RegExp(/^[a-z0-9]/.test(w) ? `(?<![a-z0-9])${body}` : body, "g");
+  });
   if (keywords.length === 0) {
     return { results: [] };
   }
@@ -146,6 +156,7 @@ export async function search_content(
     date: DateRange;
     snippet: string;
     hits: number;
+    words: number;
   }[] = [];
 
   for (const file of allowed) {
@@ -158,15 +169,18 @@ export async function search_content(
     const lower = content.toLowerCase();
 
     let hits = 0;
+    let words = 0;
     let firstHitIndex = -1;
 
     for (const kw of keywords) {
+      const before = hits;
       for (const m of lower.matchAll(kw)) {
         hits++;
         if (firstHitIndex === -1 || m.index < firstHitIndex) {
           firstHitIndex = m.index;
         }
       }
+      if (hits > before) words++;
     }
 
     if (hits > 0) {
@@ -176,11 +190,12 @@ export async function search_content(
         date,
         snippet: buildSnippet(content, firstHitIndex),
         hits,
+        words,
       });
     }
   }
 
-  scored.sort((a, b) => b.hits - a.hits || a.path.localeCompare(b.path));
+  scored.sort((a, b) => b.words - a.words || b.hits - a.hits || a.path.localeCompare(b.path));
 
   return {
     results: scored.slice(0, MAX_CONTENT_RESULTS).map(({ path, name, date, snippet }) => ({

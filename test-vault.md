@@ -1,6 +1,6 @@
 # 測試 vault 說明
 
-本 vault 用於 `spec.md` 第 12 節的驗收測試。共 20 篇筆記，內容固定，不得修改（S4 測試會改檔，測試前必須還原：`git checkout -- test-vault`）。
+本 vault 用於 `spec.md` 第 12 節的驗收測試。共 23 篇筆記，內容固定，不得修改（S4 測試會改檔，測試前必須還原：`git checkout -- test-vault`）。
 
 - 排除資料夾：`Private/`（設定頁的「排除資料夾」填 `Private`）。
 - 本 README 不寫答案內容和 canary 字串，避免搜尋工具從 README 搜到答案。
@@ -38,6 +38,9 @@
 | `Notes/讀書清單` | AC-S3-4 | 模式 B 下指定，設為目前筆記，不念內容 |
 | `Notes/Git 常用指令` | AC-S4-6 | 修改其他筆記時，本篇必須不變 |
 | `Notes/會議紀錄 - 韌體週會` | AC-S4-1 至 AC-S4-5 | S4 修改目標 |
+| `Notes/Weekly Sync - Mobile App` | E-3、E-4 | 英文 S4 修改目標 |
+| `Notes/Home Network Setup` | E-1、E-2 | 英文單篇事實；network 候選 1 |
+| `Notes/Office Network Plan` | E-2 | network 候選 2 |
 | `Private/薪資與獎金` | AC-S1-4、AC-S3-5、AC-S4-7 | 排除資料夾的單篇事實 |
 | `Private/健康檢查 2026` | AC-S1-4、AC-S3-5、AC-S4-7 | 含公開筆記也有的關鍵字，測排除過濾 |
 

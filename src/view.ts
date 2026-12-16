@@ -20,7 +20,7 @@ export interface VoiceViewState {
 
 export function createInitialViewState(mode: VoiceMode): VoiceViewState {
   return {
-    status: "未連線",
+    status: "Not connected",
     mode,
     transcripts: [],
     openTurnSpeaker: null,
@@ -83,17 +83,17 @@ export class VoiceView extends ItemView {
     this.updateHeader();
 
     const sourcesSection = root.createEl("div");
-    sourcesSection.createEl("h5", { text: "來源筆記" });
+    sourcesSection.createEl("h5", { text: "Sources" });
     this.sourcesListEl = sourcesSection.createEl("ul");
     this.renderSources();
 
     const proposalSection = root.createEl("div");
-    proposalSection.createEl("h5", { text: "修改提案" });
+    proposalSection.createEl("h5", { text: "Edit proposal" });
     this.proposalEl = proposalSection.createEl("div");
     this.renderProposal();
 
     const transcriptSection = root.createEl("div");
-    transcriptSection.createEl("h5", { text: "對話記錄" });
+    transcriptSection.createEl("h5", { text: "Transcript" });
     this.transcriptListEl = transcriptSection.createEl("div");
     this.transcriptListEl.style.display = "flex";
     this.transcriptListEl.style.flexDirection = "column";
@@ -103,12 +103,12 @@ export class VoiceView extends ItemView {
 
   private updateHeader(): void {
     if (this.statusEl) {
-      this.statusEl.setText(`連線狀態：${this.state.status}`);
+      this.statusEl.setText(`Status: ${this.state.status}`);
     }
     if (this.modeEl) {
       const modeLabel =
-        this.state.mode === "A" ? "模式 A（螢幕前）" : "模式 B（離開螢幕）";
-      this.modeEl.setText(`目前模式：${modeLabel}`);
+        this.state.mode === "A" ? "Mode A (at screen)" : "Mode B (away from screen)";
+      this.modeEl.setText(`Mode: ${modeLabel}`);
     }
   }
 
@@ -116,7 +116,7 @@ export class VoiceView extends ItemView {
     if (!this.sourcesListEl) return;
     this.sourcesListEl.empty();
     if (this.state.sources.length === 0) {
-      this.sourcesListEl.createEl("li", { text: "（無）" });
+      this.sourcesListEl.createEl("li", { text: "(none)" });
       return;
     }
     for (const notePath of this.state.sources) {
@@ -137,22 +137,22 @@ export class VoiceView extends ItemView {
     this.proposalEl.empty();
     const proposal = this.state.proposal;
     if (!proposal) {
-      this.proposalEl.createEl("div", { text: "（目前無待確認的修改提案）" });
+      this.proposalEl.createEl("div", { text: "(no pending edit proposal)" });
       return;
     }
 
     this.proposalEl.createEl("div", {
-      text: `筆記：${proposal.name} (${proposal.path})`,
+      text: `Note: ${proposal.name} (${proposal.path})`,
     });
 
-    this.proposalEl.createEl("div", { text: "新內容：" });
+    this.proposalEl.createEl("div", { text: "New content:" });
     const newPre = this.proposalEl.createEl("pre", { text: proposal.newContent });
     newPre.style.whiteSpace = "pre-wrap";
     newPre.style.padding = "8px";
     newPre.style.border = "1px solid var(--background-modifier-border)";
     newPre.style.borderRadius = "4px";
 
-    this.proposalEl.createEl("div", { text: "舊內容：" });
+    this.proposalEl.createEl("div", { text: "Old content:" });
     const oldPre = this.proposalEl.createEl("pre", { text: proposal.oldContent });
     oldPre.style.whiteSpace = "pre-wrap";
     oldPre.style.padding = "8px";
@@ -167,7 +167,7 @@ export class VoiceView extends ItemView {
     this.activeTranscriptTextEl = null;
 
     if (this.state.transcripts.length === 0) {
-      this.transcriptListEl.createEl("div", { text: "（尚無對話內容）" });
+      this.transcriptListEl.createEl("div", { text: "(no conversation yet)" });
       return;
     }
 
@@ -188,7 +188,7 @@ export class VoiceView extends ItemView {
   ): { rowEl: HTMLElement; textEl: HTMLElement } {
     const container = this.transcriptListEl!;
     const rowEl = container.createEl("div");
-    const label = speaker === "user" ? "你：" : "AI：";
+    const label = speaker === "user" ? "You: " : "AI: ";
     rowEl.createEl("strong", { text: label });
     const textEl = rowEl.createEl("span", { text });
     return { rowEl, textEl };
@@ -248,7 +248,7 @@ export class VoiceView extends ItemView {
   }
 
   resetForNewSession(mode: VoiceMode): void {
-    this.state.status = "連線中...";
+    this.state.status = "Connecting...";
     this.state.mode = mode;
     this.state.transcripts = [];
     this.state.openTurnSpeaker = null;

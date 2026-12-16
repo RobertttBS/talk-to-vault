@@ -113,8 +113,8 @@ class ObsidianVoiceSettingTab extends PluginSettingTab {
     containerEl.empty();
 
     new Setting(containerEl)
-      .setName("Gemini API Key")
-      .setDesc("用於連線 Gemini Live API 的金鑰。")
+      .setName("Gemini API key")
+      .setDesc("Key used to connect to the Gemini Live API.")
       .addText((text) => {
         text.inputEl.type = "password";
         text
@@ -128,7 +128,7 @@ class ObsidianVoiceSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("Model")
-      .setDesc("Gemini Live 模型名稱（預設 gemini-4-live）。")
+      .setDesc("Gemini Live model name (default: gemini-4-live).")
       .addText((text) =>
         text
           .setPlaceholder("gemini-4-live")
@@ -140,8 +140,8 @@ class ObsidianVoiceSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName("排除資料夾")
-      .setDesc("一行一個資料夾路徑；其中的筆記不會被搜尋、讀取或修改。")
+      .setName("Excluded folders")
+      .setDesc("One folder path per line. Notes in these folders are never searched, read, or edited.")
       .addTextArea((area) =>
         area
           .setPlaceholder("Private\nJournal/Secret")
@@ -191,13 +191,13 @@ export default class ObsidianVoicePlugin extends Plugin {
       (leaf) => new VoiceView(leaf, this.viewState),
     );
 
-    this.addRibbonIcon("mic", "開始／結束語音對話", () => {
+    this.addRibbonIcon("mic", "Start or stop voice session", () => {
       void this.toggleSession();
     });
 
     this.addCommand({
       id: "toggle-voice-session",
-      name: "開始／結束語音對話",
+      name: "Start or stop voice session",
       callback: () => {
         void this.toggleSession();
       },
@@ -216,7 +216,7 @@ export default class ObsidianVoicePlugin extends Plugin {
   }
 
   onunload(): void {
-    this.stopSession("外掛已卸載", false);
+    this.stopSession("Plugin unloaded", false);
   }
 
   async loadSettings(): Promise<void> {
@@ -261,10 +261,10 @@ export default class ObsidianVoicePlugin extends Plugin {
   private updateStatusBar(): void {
     if (!this.statusBarEl) return;
     if (!this.session) {
-      this.statusBarEl.setText("Voice: 未連線");
+      this.statusBarEl.setText("Talk to Vault: not connected");
       return;
     }
-    this.statusBarEl.setText(`Voice: 對話中（模式 ${this.mode}）`);
+    this.statusBarEl.setText(`Talk to Vault: in session (mode ${this.mode})`);
   }
 
   private setStatus(status: string): void {
@@ -327,7 +327,7 @@ export default class ObsidianVoicePlugin extends Plugin {
 
   private async toggleSession(): Promise<void> {
     if (this.session) {
-      this.stopSession("已手動結束對話", false);
+      this.stopSession("Session stopped", false);
       return;
     }
     await this.startSession();
@@ -336,11 +336,11 @@ export default class ObsidianVoicePlugin extends Plugin {
   private async startSession(): Promise<void> {
     const apiKey = this.settings.apiKey.trim();
     if (!apiKey) {
-      new Notice("請先在 Talk to Vault 設定頁填入 Gemini API Key");
+      new Notice("Enter your Gemini API key in the Talk to Vault settings first.");
       return;
     }
 
-    this.viewState.status = "連線中...";
+    this.viewState.status = "Connecting...";
     this.viewState.mode = this.mode;
     this.viewState.transcripts = [];
     this.viewState.openTurnSpeaker = null;
@@ -351,7 +351,7 @@ export default class ObsidianVoicePlugin extends Plugin {
       openNote: async (notePath: string) => {
         const file = this.app.vault.getAbstractFileByPath(normalizePath(notePath));
         if (!(file instanceof TFile)) {
-          throw new Error(`找不到筆記：${notePath}`);
+          throw new Error(`Note not found: ${notePath}`);
         }
         const ws = this.app.workspace;
         const leaf = ws.getMostRecentLeaf(ws.rootSplit) ?? ws.getLeaf("tab");
@@ -365,7 +365,7 @@ export default class ObsidianVoicePlugin extends Plugin {
       showSources: (paths: string[]) => this.showSources(paths),
       showProposal: (proposal: EditProposalPreview | null) => this.showProposal(proposal),
       endConversation: () => {
-        this.stopSession("對話已結束", false);
+        this.stopSession("Session ended", false);
       },
     };
 

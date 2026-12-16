@@ -394,14 +394,24 @@ test("7. search_content with empty string from/to matches omitted dates", async 
   assert.deepEqual(withEmptyDates, withoutDates);
 });
 
-test("8. search_content ignores spaces, hyphens and underscores in keywords (AC-S1-1 OP)", async (t) => {
+test("8. search splits queries into words and ignores separators (AC-S1-1 OP, English queries)", async (t) => {
   const { io, cleanup } = createTempVaultCopy();
   t.after(cleanup);
 
-  for (const kw of ["OP比例", "op 比例", "Over Provisioning", "over_provisioning"]) {
+  const NAND = "Notes/NAND Flash FTL 筆記.md";
+  // English phrases are split into words; the note matching the most words ranks first.
+  for (const kw of ["OP比例", "op 比例", "Over Provisioning", "over_provisioning", "OP ratio"]) {
     const r = await search_content(io, EXCLUDED, { keywords: [kw] });
-    assert.deepEqual(r.results.map((x) => x.path), ["Notes/NAND Flash FTL 筆記.md"], kw);
+    assert.equal(r.results[0]?.path, NAND, kw);
     assert.ok(r.results[0].snippet.length > 0, kw);
+  }
+  // English words match from a word start only: "op" must not match "cooperative".
+  const op = await search_content(io, EXCLUDED, { keywords: ["op"] });
+  assert.deepEqual(op.results.map((x) => x.path), [NAND]);
+  // Title search needs every word, in any order and with any separator.
+  for (const q of ["NAN/FTL", "nand ftl", "FTL NAND"]) {
+    const r = await search_titles(io, EXCLUDED, { query: q });
+    assert.deepEqual(r.results.map((x) => x.path), [NAND], q);
   }
   const special = await search_content(io, EXCLUDED, { keywords: ["(", "a+b"] });
   assert.ok(Array.isArray(special.results));

@@ -258,3 +258,20 @@ test("9. long Chinese path backup filename stays <= 255 UTF-8 bytes and apply_ed
   assert.equal(fake.proposals[fake.proposals.length - 1], null);
   assert.equal(fs.readFileSync(targetAbs, "utf8"), newContent);
 });
+
+test("10. replyLanguage follows the user's latest speech", async (t) => {
+  const { io, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  const dispatcher = new ToolDispatcher(io, EXCLUDED, BACKUP_DIR, createFakeHost().host);
+  assert.equal(dispatcher.replyLanguage, null);
+  dispatcher.onInputTranscription("Put three key points ");
+  dispatcher.onInputTranscription("at the top.");
+  assert.equal(dispatcher.replyLanguage, "English");
+  dispatcher.onTurnComplete();
+  dispatcher.onInputTranscription("把這篇的 OP 比例改成 8%");
+  assert.equal(dispatcher.replyLanguage, "Chinese");
+  dispatcher.onTurnComplete();
+  dispatcher.onInputTranscription("Undo it.");
+  assert.equal(dispatcher.replyLanguage, "English");
+});
