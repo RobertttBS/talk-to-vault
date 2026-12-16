@@ -99,3 +99,7 @@ npm run link    # symlink main.js and manifest.json into test-vault/
 ```
 
 Open `test-vault/` in Obsidian to try the plugin. `acceptance-m1.md` lists the manual acceptance cases.
+
+## License
+
+[MIT](LICENSE)
