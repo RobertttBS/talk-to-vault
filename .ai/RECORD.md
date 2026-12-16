@@ -2,9 +2,9 @@
 
 ## Current state
 
-Status: M1 Steps 1-2 done (test vault; project skeleton and tool layer with tests).
+Status: M1 Steps 1-3 code done (test vault; tool layer; Gemini Live connection and plugin layer). Step 3 manual tests not run.
 Last meaningful update: 2026-12-17
-Current milestone: M1 desktop prototype (`plan-m1.md`); Step 2 done, Step 3 next.
+Current milestone: M1 desktop prototype (`plan-m1.md`); Step 3 code done, Step 3 manual tests (AC-C-1, AC-C-2, one S1 query) next.
 Current blocking issue: none.
 
 ## Active goals
@@ -34,6 +34,10 @@ Impact: Vector search is deferred until AC-S1-1 or AC-S3-2 misses its threshold.
 Verification: Not applicable (decision).
 
 ## Recent completed work
+
+- Date: 2026-12-17
+  Outcome: M1 Step 3 by Gemini (conversation `0b650b3e-8ea8-41e6-971d-e8548296f777`): `src/live/dispatch.ts` (12 tool declarations, `ToolDispatcher`, `Host` interface, transcript buffer cleared on `turnComplete` and on each new proposal), `src/live/audio.ts` (16 kHz capture via AudioWorklet with ScriptProcessor fallback, 24 kHz playback, `stopPlayback` on interrupt), `src/live/gemini-live.ts` (`LiveSession`, no reconnect; 120 s + 10 s silence timer), `src/live/prompt.ts`, `src/view.ts` (right-side panel), `src/main.ts` (settings, ribbon, status bar, Obsidian `VaultIO`, backups in `<plugin dir>/backups`). `npm run link` symlinks the build into `test-vault/.obsidian/plugins/obsidian-voice/`; `.gitignore` now ignores all of `test-vault/.obsidian/`.
+  Verification: `npm test && npm run build` plus link checks passed (12/12). Mutation: removing the transcript-buffer clear on proposal fails 1 test. Audio, WebSocket and UI are not verified (manual only).
 
 - Date: 2026-12-17
   Outcome: `test-vault/` built: 20 notes (`DailyNotes/`, `Notes/`, excluded `Private/`) plus a mapping file (now `test-vault.md`, outside the vault) mapping each note to spec 12 cases; `.gitignore` excludes `test-vault/.obsidian/plugins/*/data.json`. Spoken test questions moved to `plan-m1.md` Step 4 (outside the vault).
@@ -75,15 +79,20 @@ Verification: Not applicable (decision).
 - Risk: AC-S1-3 and AC-S3-3 are safety cases (100%) but depend on model behavior and can only be tested manually.
   Trigger: prototype acceptance.
   Mitigation: Reclassify as quality cases if 100% proves unattainable.
-- Risk: Gemini Live session length limit.
-  Trigger: long conversations.
-  Mitigation: Unconfirmed; check current Gemini Live API docs before implementing.
+- Fact: Gemini Live (docs read 2026-12-17): model `gemini-4-live` (Live API is preview); input 16-bit PCM 16 kHz, output 24 kHz; one WebSocket connection lasts about 10 min; audio-only session 15 min without `contextWindowCompression` (enabled). M1 ends the conversation on `goAway` or close.
+  Mitigation: add `sessionResumption` reconnect if 10 min proves too short.
+- Risk: Unverified Live API details: `behavior: "BLOCKING"` on declarations; `inputTranscription` arriving before the `toolCall` for 「確認」 (otherwise `apply_edit` returns `not_confirmed` once).
+  Trigger: first manual test.
+  Mitigation: If setup is rejected, remove `behavior`; check the panel transcript order.
+- Risk: Speaker output picked up by the microphone may interrupt the AI by itself.
+  Trigger: AC-C-1 without headphones.
+  Mitigation: `echoCancellation` is on; use headphones if self-interruption occurs.
 
 ## Open TODOs
 
 - TODO: Desktop prototype (M1).
   Priority: high.
-  Next action: `plan-m1.md` Step 3. First, Claude checks current Gemini Live docs (model name, audio format, session limit, input transcription) and writes them into the brief.
+  Next action: Step 3 manual tests: `npm run build && npm run link`, open `test-vault` in Obsidian, enable community plugins, set API key and excluded folder `Private`, then test AC-C-1, AC-C-2 and one S1 query. Then Step 4.
 
 ## Resolved debug summaries
 
@@ -94,4 +103,4 @@ None.
 Read first: `spec.md` (sections 3-12), then `plan-m1.md`.
 Current priority: M1 desktop prototype plus test vault.
 Do not repeat: the requirements discussion; every question is decided in `spec.md`.
-Next action: `plan-m1.md` Step 3 (Claude checks Gemini Live docs first; Gemini implements `src/live/` and `src/main.ts`; acceptance `npm test && npm run build`, then manual AC-C-1, AC-C-2, one S1 query).
+Next action: Step 3 manual tests (AC-C-1, AC-C-2, one S1 query) in Obsidian on `test-vault`; check the console for the AudioWorklet fallback warning (CSP open question in `plan-m1.md` section 4).

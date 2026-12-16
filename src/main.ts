@@ -1,5 +1,426 @@
-import { Plugin } from "obsidian";
+import {
+  App,
+  Notice,
+  Platform,
+  Plugin,
+  PluginSettingTab,
+  Setting,
+  TFile,
+} from "obsidian";
+import { ToolDispatcher } from "./live/dispatch.ts";
+import type { EditProposalPreview, Host } from "./live/dispatch.ts";
+import { LiveSession } from "./live/gemini-live.ts";
+import type { VoiceMode } from "./live/prompt.ts";
+import { EditSession } from "./tools/edit.ts";
+import { normalizePath } from "./tools/vault.ts";
+import type { VaultIO } from "./tools/vault.ts";
+import {
+  VIEW_TYPE_VOICE,
+  VoiceView,
+  createInitialViewState,
+} from "./view.ts";
+import type { VoiceViewState } from "./view.ts";
+
+interface ObsidianVoiceSettings {
+  apiKey: string;
+  model: string;
+  excludedFolders: string[];
+}
+
+const DEFAULT_SETTINGS: ObsidianVoiceSettings = {
+  apiKey: "",
+  model: "gemini-4-live",
+  excludedFolders: [],
+};
+
+class ObsidianVaultIO implements VaultIO {
+  private readonly app: App;
+
+  constructor(app: App) {
+    this.app = app;
+  }
+
+  async listMarkdown(): Promise<{ path: string; mtime: number }[]> {
+    return this.app.vault.getMarkdownFiles().map((file) => ({
+      path: file.path,
+      mtime: file.stat.mtime,
+    }));
+  }
+
+  async read(path: string): Promise<string> {
+    const norm = normalizePath(path);
+    const abstract = this.app.vault.getAbstractFileByPath(norm);
+    if (abstract instanceof TFile) {
+      return await this.app.vault.read(abstract);
+    }
+    return await this.app.vault.adapter.read(norm);
+  }
+
+  async write(path: string, data: string): Promise<void> {
+    const norm = normalizePath(path);
+    const abstract = this.app.vault.getAbstractFileByPath(norm);
+    if (abstract instanceof TFile) {
+      await this.app.vault.modify(abstract, data);
+      return;
+    }
+    await this.ensureParentDir(norm);
+    await this.app.vault.adapter.write(norm, data);
+  }
+
+  async exists(path: string): Promise<boolean> {
+    return await this.app.vault.adapter.exists(normalizePath(path));
+  }
+
+  async listDir(dir: string): Promise<string[]> {
+    const norm = normalizePath(dir);
+    if (!(await this.app.vault.adapter.exists(norm))) {
+      return [];
+    }
+    const listed = await this.app.vault.adapter.list(norm);
+    return listed.files;
+  }
+
+  async remove(path: string): Promise<void> {
+    const norm = normalizePath(path);
+    if (await this.app.vault.adapter.exists(norm)) {
+      await this.app.vault.adapter.remove(norm);
+    }
+  }
+
+  private async ensureParentDir(normFilePath: string): Promise<void> {
+    const parts = normFilePath.split("/");
+    parts.pop();
+    let prefix = "";
+    for (const part of parts) {
+      prefix = prefix ? `${prefix}/${part}` : part;
+      if (!(await this.app.vault.adapter.exists(prefix))) {
+        await this.app.vault.adapter.mkdir(prefix);
+      }
+    }
+  }
+}
+
+class ObsidianVoiceSettingTab extends PluginSettingTab {
+  private readonly plugin: ObsidianVoicePlugin;
+
+  constructor(app: App, plugin: ObsidianVoicePlugin) {
+    super(app, plugin);
+    this.plugin = plugin;
+  }
+
+  display(): void {
+    const { containerEl } = this;
+    containerEl.empty();
+
+    new Setting(containerEl)
+      .setName("Gemini API Key")
+      .setDesc("用於連線 Gemini Live API 的金鑰。")
+      .addText((text) => {
+        text.inputEl.type = "password";
+        text
+          .setPlaceholder("AIza...")
+          .setValue(this.plugin.settings.apiKey)
+          .onChange(async (value) => {
+            this.plugin.settings.apiKey = value.trim();
+            await this.plugin.saveSettings();
+          });
+      });
+
+    new Setting(containerEl)
+      .setName("Model")
+      .setDesc("Gemini Live 模型名稱（預設 gemini-4-live）。")
+      .addText((text) =>
+        text
+          .setPlaceholder("gemini-4-live")
+          .setValue(this.plugin.settings.model)
+          .onChange(async (value) => {
+            this.plugin.settings.model = value.trim() || "gemini-4-live";
+            await this.plugin.saveSettings();
+          }),
+      );
+
+    new Setting(containerEl)
+      .setName("排除資料夾")
+      .setDesc("一行一個資料夾路徑；其中的筆記不會被搜尋、讀取或修改。")
+      .addTextArea((area) =>
+        area
+          .setPlaceholder("Private\nJournal/Secret")
+          .setValue(this.plugin.settings.excludedFolders.join("\n"))
+          .onChange(async (value) => {
+            this.plugin.settings.excludedFolders = value
+              .split(/\r?\n/)
+              .map((line) => line.trim())
+              .filter((line) => line.length > 0);
+            await this.plugin.saveSettings();
+          }),
+      );
+  }
+}
 
 export default class ObsidianVoicePlugin extends Plugin {
-  async onload(): Promise<void> {}
+  settings: ObsidianVoiceSettings = { ...DEFAULT_SETTINGS };
+  private io!: ObsidianVaultIO;
+  private mode: VoiceMode = "A";
+  private viewState: VoiceViewState = createInitialViewState("A");
+  private session: LiveSession | null = null;
+  private statusBarEl: HTMLElement | null = null;
+  private lastOpenedNotePath: string | null = null;
+
+  private get backupDir(): string {
+    const dir = this.manifest.dir ?? ".obsidian/plugins/obsidian-voice";
+    return normalizePath(`${dir}/backups`);
+  }
+
+  async onload(): Promise<void> {
+    await this.loadSettings();
+    this.mode = Platform.isMobile ? "B" : "A";
+    this.viewState = createInitialViewState(this.mode);
+    this.io = new ObsidianVaultIO(this.app);
+
+    const pruneSession = new EditSession(
+      this.io,
+      this.settings.excludedFolders,
+      this.backupDir,
+    );
+    void pruneSession.pruneBackups().catch((err) => {
+      console.warn("[obsidian-voice] pruneBackups failed:", err);
+    });
+
+    this.registerView(
+      VIEW_TYPE_VOICE,
+      (leaf) => new VoiceView(leaf, this.viewState),
+    );
+
+    this.addRibbonIcon("mic", "開始／結束語音對話", () => {
+      void this.toggleSession();
+    });
+
+    this.addCommand({
+      id: "toggle-voice-session",
+      name: "開始／結束語音對話",
+      callback: () => {
+        void this.toggleSession();
+      },
+    });
+
+    this.statusBarEl = this.addStatusBarItem();
+    this.updateStatusBar();
+
+    this.addSettingTab(new ObsidianVoiceSettingTab(this.app, this));
+  }
+
+  onunload(): void {
+    this.stopSession("外掛已卸載", false);
+  }
+
+  async loadSettings(): Promise<void> {
+    const loaded = (await this.loadData()) as Partial<ObsidianVoiceSettings> | null;
+    this.settings = {
+      ...DEFAULT_SETTINGS,
+      ...(loaded ?? {}),
+      excludedFolders: Array.isArray(loaded?.excludedFolders)
+        ? loaded.excludedFolders
+        : [],
+    };
+  }
+
+  async saveSettings(): Promise<void> {
+    await this.saveData(this.settings);
+  }
+
+  private getOpenViews(): VoiceView[] {
+    const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_VOICE);
+    const views: VoiceView[] = [];
+    for (const leaf of leaves) {
+      if (leaf.view instanceof VoiceView) {
+        views.push(leaf.view);
+      }
+    }
+    return views;
+  }
+
+  private async ensureViewOpen(): Promise<void> {
+    const existing = this.app.workspace.getLeavesOfType(VIEW_TYPE_VOICE);
+    if (existing.length > 0) {
+      await this.app.workspace.revealLeaf(existing[0]);
+      return;
+    }
+    const rightLeaf = this.app.workspace.getRightLeaf(false);
+    if (rightLeaf) {
+      await rightLeaf.setViewState({ type: VIEW_TYPE_VOICE, active: true });
+      await this.app.workspace.revealLeaf(rightLeaf);
+    }
+  }
+
+  private updateStatusBar(): void {
+    if (!this.statusBarEl) return;
+    if (!this.session) {
+      this.statusBarEl.setText("Voice: 未連線");
+      return;
+    }
+    this.statusBarEl.setText(`Voice: 對話中（模式 ${this.mode}）`);
+  }
+
+  private setStatus(status: string): void {
+    this.viewState.status = status;
+    for (const view of this.getOpenViews()) {
+      view.setStatus(status);
+    }
+  }
+
+  private setMode(mode: VoiceMode): void {
+    this.mode = mode;
+    this.viewState.mode = mode;
+    for (const view of this.getOpenViews()) {
+      view.setMode(mode);
+    }
+    this.updateStatusBar();
+  }
+
+  private appendTranscript(speaker: "user" | "ai", text: string): void {
+    const views = this.getOpenViews();
+    if (views.length > 0) {
+      views[0].appendTranscript(speaker, text);
+      for (let i = 1; i < views.length; i++) {
+        views[i].renderAll();
+      }
+      return;
+    }
+    if (
+      this.viewState.openTurnSpeaker === speaker &&
+      this.viewState.transcripts.length > 0
+    ) {
+      this.viewState.transcripts[this.viewState.transcripts.length - 1].text +=
+        text;
+    } else {
+      this.viewState.transcripts.push({ speaker, text });
+      this.viewState.openTurnSpeaker = speaker;
+    }
+  }
+
+  private breakTranscriptTurn(): void {
+    this.viewState.openTurnSpeaker = null;
+    for (const view of this.getOpenViews()) {
+      view.breakTranscriptTurn();
+    }
+  }
+
+  private showSources(paths: string[]): void {
+    this.viewState.sources = [...paths];
+    for (const view of this.getOpenViews()) {
+      view.setSources(paths);
+    }
+  }
+
+  private showProposal(proposal: EditProposalPreview): void {
+    this.viewState.proposal = proposal;
+    for (const view of this.getOpenViews()) {
+      view.setProposal(proposal);
+    }
+  }
+
+  private async toggleSession(): Promise<void> {
+    if (this.session) {
+      this.stopSession("已手動結束對話", false);
+      return;
+    }
+    await this.startSession();
+  }
+
+  private async startSession(): Promise<void> {
+    const apiKey = this.settings.apiKey.trim();
+    if (!apiKey) {
+      new Notice("請先在 Obsidian Voice 設定頁填入 Gemini API Key");
+      return;
+    }
+
+    this.lastOpenedNotePath = null;
+    this.viewState.status = "連線中...";
+    this.viewState.mode = this.mode;
+    this.viewState.transcripts = [];
+    this.viewState.openTurnSpeaker = null;
+    this.viewState.sources = [];
+    this.viewState.proposal = null;
+
+    await this.ensureViewOpen();
+    for (const view of this.getOpenViews()) {
+      view.resetForNewSession(this.mode);
+    }
+
+    const host: Host = {
+      openNote: async (notePath: string) => {
+        const file = this.app.vault.getAbstractFileByPath(normalizePath(notePath));
+        if (!(file instanceof TFile)) {
+          throw new Error(`找不到筆記：${notePath}`);
+        }
+        await this.app.workspace.getLeaf(false).openFile(file);
+        this.lastOpenedNotePath = file.path;
+      },
+      currentNotePath: () =>
+        this.lastOpenedNotePath ?? this.app.workspace.getActiveFile()?.path ?? null,
+      setMode: (mode: VoiceMode) => this.setMode(mode),
+      getMode: () => this.mode,
+      showSources: (paths: string[]) => this.showSources(paths),
+      showProposal: (proposal: EditProposalPreview) => this.showProposal(proposal),
+      endConversation: () => {
+        this.stopSession("對話已結束", false);
+      },
+    };
+
+    const dispatcher = new ToolDispatcher(
+      this.io,
+      this.settings.excludedFolders,
+      this.backupDir,
+      host,
+    );
+
+    let sessionRef: LiveSession | null = null;
+    const session = new LiveSession({
+      apiKey,
+      model: this.settings.model,
+      initialMode: this.mode,
+      dispatcher,
+      onStatus: (status) => {
+        if (this.session !== sessionRef) return;
+        this.setStatus(status);
+        this.updateStatusBar();
+      },
+      onTranscript: (speaker, text) => {
+        if (this.session !== sessionRef) return;
+        this.appendTranscript(speaker, text);
+      },
+      onTurnComplete: () => {
+        if (this.session !== sessionRef) return;
+        this.breakTranscriptTurn();
+      },
+      onInterrupted: () => {
+        if (this.session !== sessionRef) return;
+        this.breakTranscriptTurn();
+      },
+      onEnded: (reason) => {
+        if (this.session !== sessionRef) return;
+        this.session = null;
+        this.setStatus(reason);
+        this.updateStatusBar();
+        new Notice(reason);
+      },
+    });
+
+    sessionRef = session;
+    this.session = session;
+    this.updateStatusBar();
+    await session.start();
+  }
+
+  private stopSession(reason: string, notify = true): void {
+    const active = this.session;
+    if (!active) return;
+    this.session = null;
+    active.stop(reason);
+    this.setStatus(reason);
+    this.updateStatusBar();
+    if (notify) {
+      new Notice(reason);
+    }
+  }
 }

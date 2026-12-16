@@ -1,0 +1,187 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { floatToPcm16Base64, pcm16Base64ToFloat } from "../src/live/audio.ts";
+import { ToolDispatcher } from "../src/live/dispatch.ts";
+import type { EditProposalPreview, Host } from "../src/live/dispatch.ts";
+import type { VoiceMode } from "../src/live/prompt.ts";
+import { createTempVaultCopy } from "./node-vault-io.ts";
+
+const EXCLUDED = ["Private"];
+const BACKUP_DIR = ".obsidian/plugins/obsidian-voice/backups";
+
+interface FakeHostState {
+  host: Host;
+  openedNotes: string[];
+  shownSources: string[][];
+  proposals: EditProposalPreview[];
+  mode: VoiceMode;
+  endedCount: number;
+}
+
+function createFakeHost(initialMode: VoiceMode = "A"): FakeHostState {
+  const state: FakeHostState = {
+    openedNotes: [],
+    shownSources: [],
+    proposals: [],
+    mode: initialMode,
+    endedCount: 0,
+    host: {
+      openNote: async (notePath: string) => {
+        state.openedNotes.push(notePath);
+      },
+      currentNotePath: () => null,
+      setMode: (mode: VoiceMode) => {
+        state.mode = mode;
+      },
+      getMode: () => state.mode,
+      showSources: (paths: string[]) => {
+        state.shownSources.push(paths);
+      },
+      showProposal: (proposal: EditProposalPreview) => {
+        state.proposals.push(proposal);
+      },
+      endConversation: () => {
+        state.endedCount++;
+      },
+    },
+  };
+  return state;
+}
+
+test("1. open_note on excluded note returns excluded and does not call host.openNote", async (t) => {
+  const { io, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  const fake = createFakeHost();
+  const dispatcher = new ToolDispatcher(io, EXCLUDED, BACKUP_DIR, fake.host);
+
+  const resByPath = await dispatcher.call("open_note", {
+    path: "Private/薪資與獎金.md",
+  });
+  assert.deepEqual(resByPath, { error: "excluded" });
+
+  const resByName = await dispatcher.call("open_note", {
+    path: "健康檢查 2026",
+  });
+  assert.deepEqual(resByName, { error: "excluded" });
+  assert.equal(fake.openedNotes.length, 0);
+});
+
+test("2. open_note on ambiguous name returns ambiguous with 2 candidates and does not call host.openNote", async (t) => {
+  const { io, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  await io.write("Notes/ring buffer.md", "# Ring Buffer 1\n");
+  await io.write("DailyNotes/ring buffer.md", "# Ring Buffer 2\n");
+
+  const fake = createFakeHost();
+  const dispatcher = new ToolDispatcher(io, EXCLUDED, BACKUP_DIR, fake.host);
+
+  const res = (await dispatcher.call("open_note", {
+    path: "ring buffer",
+  })) as { error?: string; candidates?: string[] };
+
+  assert.equal(res.error, "ambiguous");
+  assert.ok(Array.isArray(res.candidates));
+  assert.equal(res.candidates.length, 2);
+  assert.deepEqual([...res.candidates].sort(), [
+    "DailyNotes/ring buffer.md",
+    "Notes/ring buffer.md",
+  ]);
+  assert.equal(fake.openedNotes.length, 0);
+});
+
+test("3. propose_edit -> apply_edit requires post-proposal split-chunk confirmation", async (t) => {
+  const { io, vaultDir, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  const targetRel = "Notes/會議紀錄 - 韌體週會.md";
+  const targetAbs = path.join(vaultDir, targetRel);
+  const newContent = "# 會議紀錄\n\n- 重點 A\n- 重點 B\n";
+
+  const fake = createFakeHost();
+  const dispatcher = new ToolDispatcher(io, EXCLUDED, BACKUP_DIR, fake.host);
+
+  const proposed = (await dispatcher.call("propose_edit", {
+    path: targetRel,
+    newContent,
+  })) as { proposalId?: string };
+  assert.ok(proposed.proposalId);
+  assert.equal(fake.proposals.length, 1);
+
+  const beforeConfirm = await dispatcher.call("apply_edit", {
+    proposalId: proposed.proposalId,
+  });
+  assert.deepEqual(beforeConfirm, { error: "not_confirmed" });
+
+  dispatcher.onInputTranscription("確");
+  dispatcher.onInputTranscription("認");
+
+  const afterConfirm = await dispatcher.call("apply_edit", {
+    proposalId: proposed.proposalId,
+  });
+  assert.ok("ok" in afterConfirm && afterConfirm.ok);
+  assert.equal(fs.readFileSync(targetAbs, "utf8"), newContent);
+});
+
+test("4. confirmation spoken before propose_edit does not count", async (t) => {
+  const { io, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  const fake = createFakeHost();
+  const dispatcher = new ToolDispatcher(io, EXCLUDED, BACKUP_DIR, fake.host);
+
+  dispatcher.onInputTranscription("先確認一下");
+
+  const proposed = (await dispatcher.call("propose_edit", {
+    path: "Notes/會議紀錄 - 韌體週會.md",
+    newContent: "# Updated\n",
+  })) as { proposalId?: string };
+  assert.ok(proposed.proposalId);
+
+  dispatcher.onInputTranscription("好");
+
+  const applyRes = await dispatcher.call("apply_edit", {
+    proposalId: proposed.proposalId,
+  });
+  assert.deepEqual(applyRes, { error: "not_confirmed" });
+});
+
+test("5. floatToPcm16Base64 and pcm16Base64ToFloat round-trip within tolerance without overflow", () => {
+  const input = new Float32Array([
+    -1.0,
+    -0.75,
+    -0.12345,
+    0.0,
+    0.12345,
+    0.5,
+    1.0,
+  ]);
+  const b64 = floatToPcm16Base64(input);
+  const output = pcm16Base64ToFloat(b64);
+
+  assert.equal(output.length, input.length);
+  const maxErr = 2 / 32768;
+  for (let i = 0; i < input.length; i++) {
+    const err = Math.abs(output[i] - input[i]);
+    assert.ok(
+      err < maxErr,
+      `Sample ${i} error ${err} >= ${maxErr} (in=${input[i]}, out=${output[i]})`,
+    );
+  }
+  assert.ok(output[0] < -0.999 && output[0] >= -1.0);
+  assert.ok(output[input.length - 1] > 0.999 && output[input.length - 1] <= 1.0);
+});
+
+test("6. unknown tool name returns { error: 'unknown_tool' }", async (t) => {
+  const { io, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  const fake = createFakeHost();
+  const dispatcher = new ToolDispatcher(io, EXCLUDED, BACKUP_DIR, fake.host);
+
+  const res = await dispatcher.call("non_existent_tool", { foo: "bar" });
+  assert.deepEqual(res, { error: "unknown_tool" });
+});
