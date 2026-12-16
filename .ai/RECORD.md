@@ -2,9 +2,9 @@
 
 ## Current state
 
-Status: Requirements spec finalized; no code yet.
+Status: Spec finalized; M1 Step 1 (test vault) done; no plugin code yet.
 Last meaningful update: 2026-12-17
-Current milestone: M0 spec done. M1 desktop prototype planned in `plan-m1.md` (draft, not started).
+Current milestone: M1 desktop prototype (`plan-m1.md`); Step 1 done, Step 2 next.
 Current blocking issue: none.
 
 ## Active goals
@@ -48,6 +48,16 @@ Verification: Not applicable (decision).
 
 ## Known risks
 
+- Risk: `test-vault/README.md` sits inside the vault, so search tools can return it.
+  Trigger: S1/S3 searches in the test vault.
+  Mitigation: README holds no answers, canary values or test questions. Step 2 may decide to skip `README.md` in tools.
+- Risk: Undated notes take their date from mtime, which git checkout resets.
+  Trigger: AC-S1-6 automated tests.
+  Mitigation: tests must set mtime themselves.
+- Risk: "上週" in AC-S1-6 is relative; test-vault dates assume today = 2026-12-17 (last week = 2026-W50).
+  Trigger: manual tests on later dates.
+  Mitigation: say the absolute range (12/7-12/13).
+
 - Risk: Microphone capture may stop when the phone is locked.
   Trigger: mode B on mobile.
   Mitigation: Unconfirmed; test in prototype (AC-C-6).
@@ -63,12 +73,13 @@ Verification: Not applicable (decision).
 
 ## Open TODOs
 
-- TODO: Build the test vault (~20 fixed notes, one excluded folder) described in `spec.md` 12.5.
-  Priority: high (needed before M1 acceptance).
-  Next action: `plan-m1.md` Step 1 (Claude writes it).
 - TODO: Desktop prototype (M1).
   Priority: high.
-  Next action: `plan-m1.md` Steps 2-4.
+  Next action: `plan-m1.md` Step 2 via Gemini (`delegate-agy`), per global CLAUDE.md split.
+
+- Date: 2026-12-17
+  Outcome: `test-vault/` built: 20 notes (`DailyNotes/`, `Notes/`, excluded `Private/`) plus `README.md` mapping each note to spec 12 cases; `.gitignore` excludes `test-vault/.obsidian/plugins/*/data.json`. Spoken test questions moved to `plan-m1.md` Step 4 (outside the vault).
+  Verification: script check — all 20 notes and Step 1 items 1-6 listed in README, no broken wikilinks, dummy `data.json` ignored (`git check-ignore`, 0 in `git status`).
 
 ## Resolved debug summaries
 
@@ -79,4 +90,4 @@ None.
 Read first: `spec.md` (sections 3-12), then `plan-m1.md`.
 Current priority: M1 desktop prototype plus test vault.
 Do not repeat: the requirements discussion; every question is decided in `spec.md`.
-Next action: `plan-m1.md` Step 1 once the user approves the plan.
+Next action: `plan-m1.md` Step 2 (Gemini implements; Claude verifies with `npm test && npm run build && test -f main.js`).
