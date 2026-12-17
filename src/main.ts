@@ -262,9 +262,12 @@ class RestoreConfirmModal extends Modal {
   }
 }
 
+const API_KEY_SECRET_ID = "talk-to-vault-gemini-api-key";
+
 class ObsidianVoiceSettingTab extends PluginSettingTab {
   private readonly plugin: ObsidianVoicePlugin;
   private excludedEl: HTMLTextAreaElement | null = null;
+  private pastedKey = ""; // unsaved key input; survives re-renders
   private excludedDirty = false;
   private pauseInputs = new Map<string, { inputEl: HTMLInputElement; dirty: boolean }>();
 
@@ -282,9 +285,91 @@ class ObsidianVoiceSettingTab extends PluginSettingTab {
     this.excludedDirty = false;
     this.pauseInputs.clear();
 
-    new Setting(containerEl)
+    const hasKey = this.plugin.getApiKey() !== "";
+
+    const guide = containerEl.createEl("details", { cls: "ttv-key-guide" });
+    guide.open = !hasKey;
+    guide.createEl("summary", { text: "New to API keys? Get one in 2 minutes" });
+    guide.createEl("p", {
+      text: "An API key is like a password. It lets this plugin talk to Google's AI (Gemini) for you. All you need is a Google account.",
+    });
+    const steps = guide.createEl("ol");
+    const first = steps.createEl("li", { text: "Open " });
+    first.createEl("a", { text: "Google AI Studio", href: "https://aistudio.google.com/apikey" });
+    first.appendText(" and sign in with your Google account.");
+    steps.createEl("li", { text: "Accept the terms if Google asks. Google then creates your first key for you." });
+    steps.createEl("li", { text: "Copy the key from the list. If the list is empty, click Create API key first." });
+    steps.createEl("li", { text: "Come back here, paste the key below, and click Save and test." });
+    steps.createEl("li", { text: "When you see Connected, you are done. Click the microphone icon on the left and start talking." });
+    guide.createEl("p", {
+      text: "Cost: Google has a free tier with usage limits. Privacy: on the free tier, Google may use what you say and the notes the assistant reads to improve its products. On the paid tier, it does not. Keep sensitive notes out with Excluded folders below.",
+    });
+
+    let keyInput: HTMLInputElement | null = null;
+    const keySetting = new Setting(containerEl)
       .setName("Gemini API key")
-      .setDesc("Secret that holds your Gemini API key. Stored in Obsidian's secret storage, not in this plugin's data.json.")
+      .setDesc(
+        hasKey
+          ? "A key is saved. To replace it, paste a new one."
+          : "Paste your key here. It is kept in Obsidian's secret storage. Don't share it with anyone.",
+      )
+      .addText((text) => {
+        keyInput = text.inputEl;
+        text.inputEl.type = "password";
+        text
+          .setPlaceholder(hasKey ? "••••••••" : "Paste your key")
+          .setValue(this.pastedKey)
+          .onChange((value) => {
+            this.pastedKey = value.trim();
+          });
+      });
+
+    const testSetting = new Setting(containerEl)
+      .setName("Connection")
+      .setDesc("Checks that your key works. No audio is sent.");
+    const runTest = async () => {
+      const pasted = this.pastedKey;
+      const apiKey = pasted || this.plugin.getApiKey();
+      if (!apiKey) {
+        testSetting.setDesc("Paste your key above first, then click Save and test.");
+        return;
+      }
+      testSetting.setDesc("Testing...");
+      const result = await testConnection({ apiKey, model: this.plugin.settings.model });
+      // A failing key must not replace a working one; with no key yet, save anyway (may be offline).
+      if (pasted && (result.ok || !this.plugin.getApiKey())) {
+        this.app.secretStorage.setSecret(API_KEY_SECRET_ID, pasted);
+        this.plugin.settings.apiKeySecret = API_KEY_SECRET_ID;
+        await this.plugin.saveSettings();
+        this.pastedKey = "";
+        if (keyInput) keyInput.value = "";
+        keySetting.setDesc("A key is saved. To replace it, paste a new one.");
+      }
+      testSetting.setDesc(
+        result.ok
+          ? "Connected. You are ready to talk."
+          : pasted && this.pastedKey
+            ? `${result.message} The new key was not saved.`
+            : result.message,
+      );
+    };
+    keySetting.addButton((button) =>
+      button
+        .setButtonText("Save and test")
+        .setCta()
+        .onClick(async () => {
+          button.setDisabled(true);
+          await runTest();
+          button.setDisabled(false);
+        }),
+    );
+
+    const advanced = containerEl.createEl("details", { cls: "ttv-advanced" });
+    advanced.createEl("summary", { text: "Advanced" });
+
+    new Setting(advanced)
+      .setName("Use an existing secret")
+      .setDesc("Only if your Gemini API key is already in Obsidian's secret storage.")
       .addComponent((el) =>
         new SecretComponent(this.app, el)
           .setValue(this.plugin.settings.apiKeySecret)
@@ -294,32 +379,9 @@ class ObsidianVoiceSettingTab extends PluginSettingTab {
           }),
       );
 
-    const testSetting = new Setting(containerEl)
-      .setName("Test connection")
-      .setDesc("Checks the API key and model with a short connection to Gemini. No audio is sent.");
-    testSetting.addButton((button) =>
-      button.setButtonText("Test").onClick(async () => {
-        const apiKey = this.plugin.getApiKey();
-        if (!apiKey) {
-          testSetting.setDesc("Pick or create the secret with your Gemini API key first.");
-          return;
-        }
-        button.setDisabled(true);
-        button.setButtonText("Testing...");
-        const result = await testConnection({ apiKey, model: this.plugin.settings.model });
-        button.setDisabled(false);
-        button.setButtonText("Test");
-        testSetting.setDesc(
-          result.ok
-            ? `Connected. The key and the model "${this.plugin.settings.model}" work.`
-            : result.message,
-        );
-      }),
-    );
-
-    new Setting(containerEl)
+    new Setting(advanced)
       .setName("Model")
-      .setDesc("Gemini Live model name (default: gemini-4-live).")
+      .setDesc("Gemini Live model name. Leave it as is unless you know you need another one.")
       .addText((text) =>
         text
           .setPlaceholder("gemini-4-live")
@@ -657,8 +719,8 @@ export default class ObsidianVoicePlugin extends Plugin {
     const legacy = (loaded as { apiKey?: string } | null)?.apiKey?.trim();
     delete (this.settings as { apiKey?: string }).apiKey;
     if (legacy) {
-      this.app.secretStorage.setSecret("talk-to-vault-gemini-api-key", legacy);
-      this.settings.apiKeySecret = "talk-to-vault-gemini-api-key";
+      this.app.secretStorage.setSecret(API_KEY_SECRET_ID, legacy);
+      this.settings.apiKeySecret = API_KEY_SECRET_ID;
       await this.saveSettings();
     }
   }

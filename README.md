@@ -55,13 +55,18 @@ Talk to Vault is not in the Community plugins directory yet. To install it manua
 
 ## Setup
 
-Open **Settings → Talk to Vault**:
+Open **Settings → Talk to Vault**. If you have never used an API key, follow the steps under **New to API keys?**:
+
+1. Get a key from [Google AI Studio](https://aistudio.google.com/apikey).
+2. Paste it into **Gemini API key** and click **Save and test**.
+
+On Google's free tier, Google may use what you say and the notes the assistant reads to improve its products. On the paid tier, it does not.
 
 | Setting | What it does |
 |---|---|
-| **Gemini API key** | Pick or create a secret that holds your key. Obsidian keeps it in its secret storage. |
-| **Test connection** | Checks that the key and the model work, with a short connection and no audio. |
-| **Model** | The Gemini Live model. Default: `gemini-4-live`. |
+| **Gemini API key** | Paste your key. Obsidian keeps it in its secret storage. |
+| **Advanced → Use an existing secret** | Pick a secret that already holds your key. |
+| **Advanced → Model** | The Gemini Live model. Default: `gemini-4-live`. |
 | **Excluded folders** | One folder path per line, not case-sensitive. Notes in these folders are never searched, read, or edited. Changes apply right away, also during a voice session. |
 
 ## Usage

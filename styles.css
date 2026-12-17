@@ -556,3 +556,27 @@ body:not(.is-mobile) .mod-right-split .ttv-dock-wrap {
     transform: none;
   }
 }
+
+/* Settings: API key guide and advanced section */
+.ttv-key-guide,
+.ttv-advanced {
+  margin-bottom: var(--size-4-3);
+}
+.ttv-key-guide {
+  padding: var(--size-4-2) var(--size-4-4);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+  user-select: text;
+}
+.ttv-key-guide summary,
+.ttv-advanced summary {
+  cursor: pointer;
+  font-weight: var(--font-semibold);
+}
+.ttv-key-guide li {
+  margin-bottom: var(--size-2-2);
+}
+.ttv-advanced summary {
+  padding: var(--size-4-2) 0;
+  color: var(--text-muted);
+}
