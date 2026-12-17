@@ -1,6 +1,6 @@
 # 測試 vault 說明
 
-本 vault 用於 `spec.md` 第 12 節的驗收測試。共 23 篇筆記，內容固定，不得修改（S4 測試會改檔，測試前必須還原：`git checkout -- test-vault`）。
+本 vault 用於 `spec.md` 第 12 節的驗收測試。共 23 篇筆記，內容固定，不得修改（S4 測試會改檔，測試前必須還原：`git restore --source=583ade4 --worktree -- test-vault`）。
 
 - 排除資料夾：`Private/`（設定頁的「排除資料夾」填 `Private`）。
 - 本 README 不寫答案內容和 canary 字串，避免搜尋工具從 README 搜到答案。
