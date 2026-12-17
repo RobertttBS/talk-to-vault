@@ -25,13 +25,13 @@ export interface VoiceViewActions {
 /** Shows what changes between two versions of a note: added, removed, and folded unchanged lines. */
 export function renderDiff(parent: HTMLElement, oldContent: string, newContent: string): void {
   const rows = compactDiff(lineDiff(oldContent, newContent));
-  const box = parent.createEl("div", { cls: "ttv-diff" });
+  const box = parent.createDiv({ cls: "ttv-diff" });
   if (rows.length === 0) {
-    box.createEl("div", { text: "(no changes)", cls: "ttv-diff-empty" });
+    box.createDiv({ text: "(no changes)", cls: "ttv-diff-empty" });
     return;
   }
   for (const row of rows) {
-    const line = box.createEl("div", { cls: "ttv-diff-line" });
+    const line = box.createDiv({ cls: "ttv-diff-line" });
     if (row.type === "gap") {
       line.setText(`… ${row.count} unchanged line${row.count === 1 ? "" : "s"}`);
       line.addClass("ttv-diff-gap");
@@ -164,17 +164,17 @@ export class VoiceView extends ItemView {
     root.addClass("ttv-root");
 
     // 1. Top bar
-    const topbar = root.createEl("div", { cls: "ttv-topbar" });
+    const topbar = root.createDiv({ cls: "ttv-topbar" });
     this.roleBtnEl = topbar.createEl("button", {
       cls: "ttv-role-pill",
       attr: { type: "button", "aria-haspopup": "menu" },
     });
-    this.roleAvatarEl = this.roleBtnEl.createEl("span", {
+    this.roleAvatarEl = this.roleBtnEl.createSpan({
       cls: "ttv-role-avatar",
       attr: { "aria-hidden": "true" },
     });
-    this.roleNameEl = this.roleBtnEl.createEl("span", { cls: "ttv-role-name" });
-    this.roleChevronEl = this.roleBtnEl.createEl("span", {
+    this.roleNameEl = this.roleBtnEl.createSpan({ cls: "ttv-role-name" });
+    this.roleChevronEl = this.roleBtnEl.createSpan({
       cls: "ttv-role-chevron",
       attr: { "aria-hidden": "true" },
     });
@@ -191,41 +191,41 @@ export class VoiceView extends ItemView {
     this.updateModeButton();
 
     // 2. Scrollable body
-    this.bodyEl = root.createEl("div", { cls: "ttv-body" });
-    this.transcriptListEl = this.bodyEl.createEl("div", { cls: "ttv-transcripts" });
-    this.sourcesListEl = this.bodyEl.createEl("div", { cls: "ttv-sources" });
+    this.bodyEl = root.createDiv({ cls: "ttv-body" });
+    this.transcriptListEl = this.bodyEl.createDiv({ cls: "ttv-transcripts" });
+    this.sourcesListEl = this.bodyEl.createDiv({ cls: "ttv-sources" });
     this.renderTranscripts();
     this.renderSources();
 
     // 3. Proposal slot
-    this.proposalSectionEl = root.createEl("div", { cls: "ttv-proposal-card" });
-    this.proposalEl = this.proposalSectionEl.createEl("div", { cls: "ttv-proposal-inner" });
+    this.proposalSectionEl = root.createDiv({ cls: "ttv-proposal-card" });
+    this.proposalEl = this.proposalSectionEl.createDiv({ cls: "ttv-proposal-inner" });
     this.renderProposal();
 
     // 4. Dock
-    const dockWrap = root.createEl("div", { cls: "ttv-dock-wrap" });
-    this.dockNoteEl = dockWrap.createEl("div", { cls: "ttv-dock-note" });
-    const dockPill = dockWrap.createEl("div", { cls: "ttv-dock-pill" });
+    const dockWrap = root.createDiv({ cls: "ttv-dock-wrap" });
+    this.dockNoteEl = dockWrap.createDiv({ cls: "ttv-dock-note" });
+    const dockPill = dockWrap.createDiv({ cls: "ttv-dock-pill" });
 
     this.startBtnEl = dockPill.createEl("button", {
       cls: "ttv-start-btn",
       attr: { type: "button" },
     });
-    const startIcon = this.startBtnEl.createEl("span", {
+    const startIcon = this.startBtnEl.createSpan({
       cls: "ttv-start-icon",
       attr: { "aria-hidden": "true" },
     });
     setIcon(startIcon, "mic");
-    this.startBtnEl.createEl("span", { text: "Start" });
+    this.startBtnEl.createSpan({ text: "Start" });
     this.startBtnEl.addEventListener("click", () => {
       this.lastStartClickAt = Date.now();
       this.actions.toggleSession();
     });
 
-    this.activeRowEl = dockPill.createEl("div", { cls: "ttv-dock-active" });
-    const statusWrap = this.activeRowEl.createEl("div", { cls: "ttv-dock-status-wrap" });
-    statusWrap.createEl("span", { cls: "ttv-dot", attr: { "aria-hidden": "true" } });
-    this.dockStatusEl = statusWrap.createEl("span", { cls: "ttv-dock-status" });
+    this.activeRowEl = dockPill.createDiv({ cls: "ttv-dock-active" });
+    const statusWrap = this.activeRowEl.createDiv({ cls: "ttv-dock-status-wrap" });
+    statusWrap.createSpan({ cls: "ttv-dot", attr: { "aria-hidden": "true" } });
+    this.dockStatusEl = statusWrap.createSpan({ cls: "ttv-dock-status" });
     const stopBtn = this.activeRowEl.createEl("button", {
       cls: "ttv-stop-btn",
       attr: {
@@ -412,12 +412,12 @@ export class VoiceView extends ItemView {
         cls: "ttv-source-chip",
         attr: { type: "button", title: notePath },
       });
-      const iconEl = chip.createEl("span", {
+      const iconEl = chip.createSpan({
         cls: "ttv-source-icon",
         attr: { "aria-hidden": "true" },
       });
       setIcon(iconEl, "file-text");
-      chip.createEl("span", {
+      chip.createSpan({
         text: label,
         cls: "ttv-source-label",
       });
@@ -434,16 +434,16 @@ export class VoiceView extends ItemView {
     this.proposalSectionEl.hidden = !proposal;
     if (!proposal) return;
 
-    const headerEl = this.proposalEl.createEl("div", { cls: "ttv-proposal-header" });
-    headerEl.createEl("div", { text: proposal.name, cls: "ttv-proposal-name" });
-    headerEl.createEl("div", {
+    const headerEl = this.proposalEl.createDiv({ cls: "ttv-proposal-header" });
+    headerEl.createDiv({ text: proposal.name, cls: "ttv-proposal-name" });
+    headerEl.createDiv({
       text: proposal.kind === "rename" ? `${proposal.path} → ${proposal.newPath}` : proposal.path,
       cls: "ttv-proposal-path",
     });
 
     if (proposal.kind === "edit") {
       const { change } = proposal;
-      this.proposalEl.createEl("div", {
+      this.proposalEl.createDiv({
         cls: change.largeDeletion
           ? "ttv-proposal-summary ttv-proposal-warning"
           : "ttv-proposal-summary",
@@ -452,26 +452,26 @@ export class VoiceView extends ItemView {
           : `Removes ${change.removedLines} of ${change.oldLines} lines, adds ${change.addedLines}.`,
       });
 
-      const diffWrap = this.proposalEl.createEl("div", { cls: "ttv-proposal-diff" });
+      const diffWrap = this.proposalEl.createDiv({ cls: "ttv-proposal-diff" });
       renderDiff(diffWrap, proposal.oldContent, proposal.newContent);
 
       const full = this.proposalEl.createEl("details", { cls: "ttv-proposal-details" });
       full.createEl("summary", { text: "Show the whole new note" });
       full.createEl("pre", { text: proposal.newContent, cls: "ttv-proposal-full" });
     } else if (proposal.kind === "create") {
-      this.proposalEl.createEl("div", {
+      this.proposalEl.createDiv({
         cls: "ttv-proposal-summary",
         text: "New note",
       });
       this.proposalEl.createEl("pre", { text: proposal.content, cls: "ttv-proposal-full" });
     } else {
-      this.proposalEl.createEl("div", {
+      this.proposalEl.createDiv({
         cls: "ttv-proposal-summary",
         text: "Rename note",
       });
     }
 
-    const actionsEl = this.proposalEl.createEl("div", { cls: "ttv-proposal-actions" });
+    const actionsEl = this.proposalEl.createDiv({ cls: "ttv-proposal-actions" });
     const cancelButton = actionsEl.createEl("button", {
       text: "Cancel",
       cls: "ttv-btn-cancel",
@@ -509,14 +509,14 @@ export class VoiceView extends ItemView {
     if (this.state.transcripts.length === 0) {
       this.transcriptListEl.addClass("ttv-is-empty");
       const role = this.getDisplayedRole();
-      const emptyEl = this.transcriptListEl.createEl("div", { cls: "ttv-empty" });
-      emptyEl.createEl("div", {
+      const emptyEl = this.transcriptListEl.createDiv({ cls: "ttv-empty" });
+      emptyEl.createDiv({
         text: role.emoji,
         cls: "ttv-empty-avatar",
         attr: { "aria-hidden": "true" },
       });
-      emptyEl.createEl("div", { text: role.name, cls: "ttv-empty-name" });
-      emptyEl.createEl("div", {
+      emptyEl.createDiv({ text: role.name, cls: "ttv-empty-name" });
+      emptyEl.createDiv({
         text: role.id === VAULT_ROLE_ID ? "Ask me anything in your notes" : "Ready when you are",
         cls: "ttv-empty-tagline",
       });
@@ -540,16 +540,16 @@ export class VoiceView extends ItemView {
     entry: TranscriptEntry,
   ): { rowEl: HTMLElement; textEl: HTMLElement } {
     const container = this.transcriptListEl!;
-    const rowEl = container.createEl("div", {
+    const rowEl = container.createDiv({
       cls: `ttv-bubble ${entry.speaker === "user" ? "ttv-bubble-user" : "ttv-bubble-ai"}`,
     });
-    rowEl.createEl("span", {
+    rowEl.createSpan({
       cls: "ttv-sr-only",
       text: entry.speaker === "user" ? "You: " : "AI: ",
     });
     const hidden =
       entry.speaker === "ai" && this.state.hideAiSubtitles && !entry.revealed;
-    const textEl = rowEl.createEl("span", {
+    const textEl = rowEl.createSpan({
       text: hidden ? "Subtitle hidden" : entry.text,
     });
     if (hidden) {

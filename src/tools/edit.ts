@@ -64,7 +64,7 @@ type UndoEntry =
       blocked?: boolean;
     };
 
-const INVALID_PATH_CHARS_RE = /[\\:*?"<>|#^\[\]]/;
+const INVALID_PATH_CHARS_RE = /[\\:*?"<>|#^[\]]/;
 
 function validateCreatePath(rawPath: string): string | null {
   const mapped = rawPath.replace(/[\u00a0\u202f]/g, " ");

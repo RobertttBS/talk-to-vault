@@ -62,7 +62,7 @@ export function testConnection(params: {
     const finish = (result: ConnectionTestResult) => {
       if (done) return;
       done = true;
-      clearTimeout(timer);
+      window.clearTimeout(timer);
       ws.onopen = null;
       ws.onmessage = null;
       ws.onclose = null;
@@ -74,7 +74,7 @@ export function testConnection(params: {
       }
       resolve(result);
     };
-    const timer = setTimeout(
+    const timer = window.setTimeout(
       () => finish({ ok: false, message: "Gemini did not answer. Check your internet connection and try again." }),
       params.timeoutMs ?? 10_000,
     );
@@ -90,9 +90,9 @@ export function testConnection(params: {
       );
     };
     ws.onmessage = async (ev: MessageEvent) => {
-      const raw = typeof ev.data === "string" ? ev.data : await new Response(ev.data).text();
+      const raw = typeof ev.data === "string" ? ev.data : await new Response(ev.data as Blob).text();
       try {
-        if (JSON.parse(raw).setupComplete !== undefined) finish({ ok: true });
+        if ((JSON.parse(raw) as { setupComplete?: unknown }).setupComplete !== undefined) finish({ ok: true });
       } catch {
         // Ignore non-JSON frames.
       }

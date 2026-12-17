@@ -12,6 +12,13 @@ import {
   TFolder,
   getAllTags,
   parseFrontMatterAliases,
+  requireApiVersion,
+} from "obsidian";
+import type {
+  SettingDefinitionGroup,
+  SettingDefinitionItem,
+  SettingDefinitionPage,
+  SettingDefinitionRender,
 } from "obsidian";
 import { ToolDispatcher, modeInstruction } from "./live/dispatch.ts";
 import type { EditProposalPreview, Host } from "./live/dispatch.ts";
@@ -128,9 +135,9 @@ class ObsidianVaultIO implements VaultIO {
       throw new Error(`Note not found: ${normFrom}`);
     }
     const renamePromise = this.app.fileManager.renameFile(abstract, normTo);
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timer: number | undefined;
     const timeoutPromise = new Promise<"timeout">((resolve) => {
-      timer = setTimeout(() => resolve("timeout"), 1500);
+      timer = window.setTimeout(() => resolve("timeout"), 1500);
     });
     try {
       const winner = await Promise.race([
@@ -148,7 +155,7 @@ class ObsidianVaultIO implements VaultIO {
       }
       return {};
     } finally {
-      clearTimeout(timer);
+      window.clearTimeout(timer);
     }
   }
 
@@ -328,9 +335,9 @@ class RestoreConfirmModal extends Modal {
           ? `${this.notePath} no longer exists. Restoring creates it again with the version from ${formatBackupTime(this.backupTime)}.`
           : `This replaces ${this.notePath} with the version from ${formatBackupTime(this.backupTime)}. The current content is backed up first, so you can restore it again from this command.`,
     });
-    const diffBox = contentEl.createEl("div", { cls: "ttv-restore-diff" });
+    const diffBox = contentEl.createDiv({ cls: "ttv-restore-diff" });
     renderDiff(diffBox, this.currentContent ?? "", this.backupContent);
-    const buttons = contentEl.createEl("div", { cls: "ttv-restore-actions" });
+    const buttons = contentEl.createDiv({ cls: "ttv-restore-actions" });
     buttons.createEl("button", { text: "Cancel" }).addEventListener("click", () => this.close());
     buttons
       .createEl("button", { text: "Restore", cls: "mod-cta" })
@@ -347,19 +354,52 @@ class RestoreConfirmModal extends Modal {
 
 const API_KEY_SECRET_ID = "talk-to-vault-gemini-api-key";
 
+type LocalRenderItem = Omit<SettingDefinitionRender, "render"> & {
+  render: (setting: Setting) => void | (() => void);
+};
+type LocalGroupItem = LocalRenderItem | LocalPageItem;
+type LocalGroup = Omit<SettingDefinitionGroup, "items"> & {
+  items?: LocalGroupItem[];
+};
+type LocalPageItem = Omit<SettingDefinitionPage, "items"> & {
+  items?: LocalSettingItem[];
+};
+type LocalSettingItem = LocalRenderItem | LocalGroup | LocalPageItem;
+
 class ObsidianVoiceSettingTab extends PluginSettingTab {
   private readonly plugin: ObsidianVoicePlugin;
   private excludedEl: HTMLTextAreaElement | null = null;
   private pastedKey = ""; // unsaved key input; survives re-renders
   private excludedDirty = false;
   private pauseInputs = new Map<string, { inputEl: HTMLInputElement; dirty: boolean }>();
+  private keySetting: Setting | null = null;
+  private keyInput: HTMLInputElement | null = null;
+  private testSetting: Setting | null = null;
 
   constructor(app: App, plugin: ObsidianVoicePlugin) {
     super(app, plugin);
     this.plugin = plugin;
   }
 
+  getSettingDefinitions(): SettingDefinitionItem[] {
+    return this.buildSettingDefinitions();
+  }
+
   display(): void {
+    this.renderLegacy();
+  }
+
+  private rerender(): void {
+    void this.commitExcludedFolders(); // a re-render must not drop unsaved exclusions
+    void this.commitPendingPauseSeconds();
+    if (requireApiVersion("1.13.0")) {
+      this.update();
+    } else {
+      this.renderLegacy();
+    }
+  }
+
+  private renderLegacy(): void {
     const { containerEl } = this;
     void this.commitExcludedFolders(); // a re-render must not drop unsaved exclusions
     void this.commitPendingPauseSeconds();
@@ -367,264 +407,386 @@ class ObsidianVoiceSettingTab extends PluginSettingTab {
     this.excludedEl = null;
     this.excludedDirty = false;
     this.pauseInputs.clear();
+    this.keySetting = null;
+    this.keyInput = null;
+    this.testSetting = null;
 
-    const hasKey = this.plugin.getApiKey() !== "";
-
-    const guide = containerEl.createEl("details", { cls: "ttv-key-guide" });
-    guide.open = !hasKey;
-    guide.createEl("summary", { text: "New to API keys? Get one in 2 minutes" });
-    guide.createEl("p", {
-      text: "An API key is like a password. It lets this plugin talk to Google's AI (Gemini) for you. All you need is a Google account.",
-    });
-    const steps = guide.createEl("ol");
-    const first = steps.createEl("li", { text: "Open " });
-    first.createEl("a", { text: "Google AI Studio", href: "https://aistudio.google.com/apikey" });
-    first.appendText(" and sign in with your Google account.");
-    steps.createEl("li", { text: "Accept the terms if Google asks. Google then creates your first key for you." });
-    steps.createEl("li", { text: "Copy the key from the list. If the list is empty, click Create API key first." });
-    steps.createEl("li", { text: "Come back here, paste the key below, and click Save and test." });
-    steps.createEl("li", { text: "When you see Connected, you are done. Click the microphone icon on the left and start talking." });
-    guide.createEl("p", {
-      text: "Cost: Google has a free tier with usage limits. Privacy: on the free tier, Google may use what you say and the notes the assistant reads to improve its products. On the paid tier, it does not. Keep sensitive notes out with Excluded folders below.",
-    });
-
-    let keyInput: HTMLInputElement | null = null;
-    const keySetting = new Setting(containerEl)
-      .setName("Gemini API key")
-      .setDesc(
-        hasKey
-          ? "A key is saved. To replace it, paste a new one."
-          : "Paste your key here. It is kept in Obsidian's secret storage. Don't share it with anyone.",
-      )
-      .addText((text) => {
-        keyInput = text.inputEl;
-        text.inputEl.type = "password";
-        text
-          .setPlaceholder(hasKey ? "••••••••" : "Paste your key")
-          .setValue(this.pastedKey)
-          .onChange((value) => {
-            this.pastedKey = value.trim();
-          });
-      });
-
-    const testSetting = new Setting(containerEl)
-      .setName("Connection")
-      .setDesc("Checks that your key works. No audio is sent.");
-    const runTest = async () => {
-      const pasted = this.pastedKey;
-      const apiKey = pasted || this.plugin.getApiKey();
-      if (!apiKey) {
-        testSetting.setDesc("Paste your key above first, then click Save and test.");
-        return;
-      }
-      testSetting.setDesc("Testing...");
-      const result = await testConnection({ apiKey, model: this.plugin.settings.model });
-      // A failing key must not replace a working one; with no key yet, save anyway (may be offline).
-      if (pasted && (result.ok || !this.plugin.getApiKey())) {
-        this.app.secretStorage.setSecret(API_KEY_SECRET_ID, pasted);
-        this.plugin.settings.apiKeySecret = API_KEY_SECRET_ID;
-        await this.plugin.saveSettings();
-        this.pastedKey = "";
-        if (keyInput) keyInput.value = "";
-        keySetting.setDesc("A key is saved. To replace it, paste a new one.");
-      }
-      testSetting.setDesc(
-        result.ok
-          ? "Connected. You are ready to talk."
-          : pasted && this.pastedKey
-            ? `${result.message} The new key was not saved.`
-            : result.message,
-      );
-    };
-    keySetting.addButton((button) =>
-      button
-        .setButtonText("Save and test")
-        .setCta()
-        .onClick(async () => {
-          button.setDisabled(true);
-          await runTest();
-          button.setDisabled(false);
-        }),
-    );
-
-    const advanced = containerEl.createEl("details", { cls: "ttv-advanced" });
-    advanced.createEl("summary", { text: "Advanced" });
-
-    new Setting(advanced)
-      .setName("Use an existing secret")
-      .setDesc("Only if your Gemini API key is already in Obsidian's secret storage.")
-      .addComponent((el) =>
-        new SecretComponent(this.app, el)
-          .setValue(this.plugin.settings.apiKeySecret)
-          .onChange(async (value) => {
-            this.plugin.settings.apiKeySecret = value ?? "";
-            await this.plugin.saveSettings();
-          }),
-      );
-
-    new Setting(advanced)
-      .setName("Model")
-      .setDesc("Gemini Live model name. Leave it as is unless you know you need another one.")
-      .addText((text) =>
-        text
-          .setPlaceholder("gemini-4-live")
-          .setValue(this.plugin.settings.model)
-          .onChange(async (value) => {
-            this.plugin.settings.model = value.trim() || "gemini-4-live";
-            await this.plugin.saveSettings();
-          }),
-      );
-
-    new Setting(containerEl)
-      .setName("Excluded folders")
-      .setDesc("One folder path per line. Notes in these folders are never searched, read, or edited.")
-      .addTextArea((area) => {
-        area
-          .setPlaceholder("Private\nJournal/Secret")
-          .setValue(this.plugin.settings.excludedFolders.join("\n"))
-          .onChange(() => {
-            this.excludedDirty = true;
-          });
-        this.excludedEl = area.inputEl;
-        area.inputEl.addEventListener("change", () => {
-          void this.commitExcludedFolders();
-        });
-      });
-
-    this.renderRolesSection(containerEl);
+    this.renderLegacyItems(containerEl, this.buildSettingDefinitions());
   }
 
-  private renderRolesSection(containerEl: HTMLElement): void {
-    new Setting(containerEl).setName("Roles").setHeading();
-
-    for (const tmpl of TEMPLATE_ROLES) {
-      new Setting(containerEl)
-        .setName(tmpl.name)
-        .setDesc("Built-in template (read-only).")
-        .addButton((button) =>
-          button.setButtonText("Copy as new role").onClick(async () => {
-            this.plugin.settings.roles.push({
-              id: crypto.randomUUID(),
-              name: `${tmpl.name} (copy)`,
-              emoji: tmpl.emoji,
-              rules: tmpl.rules,
-              showSubtitles: tmpl.showSubtitles,
-              pauseSeconds: tmpl.pauseSeconds,
-            });
-            await this.plugin.onRolesChanged();
-            this.display();
-          }),
-        );
-
-      const details = containerEl.createEl("details", { cls: "ttv-template-details" });
-      details.createEl("summary", { text: "View template fields" });
-      const info = details.createEl("div", { cls: "ttv-template-info" });
-      info.createEl("div", { text: `Name: ${tmpl.name}` });
-      info.createEl("div", { text: `Icon: ${roleDisplayEmoji(tmpl.emoji)}` });
-      info.createEl("div", { text: `Show subtitles: ${tmpl.showSubtitles ? "On" : "Off"}` });
-      info.createEl("div", {
-        text: `Pause seconds: ${tmpl.pauseSeconds === null ? "Gemini default" : String(tmpl.pauseSeconds)}`,
-      });
-      info.createEl("div", { text: "Rules:" });
-      info.createEl("pre", { text: tmpl.rules, cls: "ttv-template-rules" });
+  private renderLegacyItems(parent: HTMLElement, items: readonly LocalSettingItem[]): void {
+    for (const item of items) {
+      if ("type" in item) {
+        if (item.type === "page") {
+          const details = parent.createEl("details", { cls: "ttv-advanced" });
+          details.createEl("summary", { text: item.name });
+          if (item.items) {
+            this.renderLegacyItems(details, item.items);
+          }
+          continue;
+        }
+        const container = item.cls ? parent.createDiv({ cls: item.cls }) : parent;
+        if (item.heading) {
+          new Setting(container).setName(item.heading).setHeading();
+        }
+        if (item.items) {
+          this.renderLegacyItems(container, item.items);
+        }
+        continue;
+      }
+      const setting = new Setting(parent);
+      if (item.name) setting.setName(item.name);
+      if (item.desc !== undefined) setting.setDesc(item.desc);
+      item.render(setting);
     }
+  }
 
-    new Setting(containerEl)
-      .setName("Custom roles")
-      .setDesc("Create or edit custom roles. Changes do not affect a running session.")
-      .addButton((button) =>
-        button.setButtonText("New role").onClick(async () => {
-          this.plugin.settings.roles.push({
-            id: crypto.randomUUID(),
-            name: "",
-            emoji: "",
-            rules: "",
-            showSubtitles: true,
-            pauseSeconds: null,
+  private async runConnectionTest(): Promise<void> {
+    const pasted = this.pastedKey;
+    const apiKey = pasted || this.plugin.getApiKey();
+    if (!apiKey) {
+      this.testSetting?.setDesc("Paste your key above first, then click Save and test.");
+      return;
+    }
+    this.testSetting?.setDesc("Testing...");
+    const result = await testConnection({ apiKey, model: this.plugin.settings.model });
+    // A failing key must not replace a working one; with no key yet, save anyway (may be offline).
+    if (pasted && (result.ok || !this.plugin.getApiKey())) {
+      this.app.secretStorage.setSecret(API_KEY_SECRET_ID, pasted);
+      this.plugin.settings.apiKeySecret = API_KEY_SECRET_ID;
+      await this.plugin.saveSettings();
+      this.pastedKey = "";
+      if (this.keyInput) this.keyInput.value = "";
+      this.keySetting?.setDesc("A key is saved. To replace it, paste a new one.");
+    }
+    this.testSetting?.setDesc(
+      result.ok
+        ? "Connected. You are ready to talk."
+        : pasted && this.pastedKey
+          ? `${result.message} The new key was not saved.`
+          : result.message,
+    );
+  }
+
+  private buildSettingDefinitions(): LocalSettingItem[] {
+    const hasKey = this.plugin.getApiKey() !== "";
+
+    return [
+      {
+        name: "New to API keys? Get one in 2 minutes",
+        render: (setting) => {
+          setting.settingEl.empty();
+          setting.settingEl.removeClass("setting-item");
+          const guide = setting.settingEl.createEl("details", { cls: "ttv-key-guide" });
+          guide.open = this.plugin.getApiKey() === "";
+          guide.createEl("summary", { text: "New to API keys? Get one in 2 minutes" });
+          guide.createEl("p", {
+            text: "An API key is like a password. It lets this plugin talk to Google's AI (Gemini) for you. All you need is a Google account.",
           });
-          await this.plugin.onRolesChanged();
-          this.display();
-        }),
-      );
-
-    for (const role of this.plugin.settings.roles) {
-      const card = containerEl.createEl("div", { cls: "ttv-role-card" });
-
-      new Setting(card).setName("Name").addText((text) =>
-        text
-          .setPlaceholder("Untitled role")
-          .setValue(role.name)
-          .onChange(async (value) => {
-            role.name = value;
-            await this.plugin.onRolesChanged();
-          }),
-      );
-
-      new Setting(card)
-        .setName("Icon")
-        .setDesc("An emoji shown in the panel.")
-        .addText((text) =>
-          text
-            .setPlaceholder(DEFAULT_ROLE_EMOJI)
-            .setValue(role.emoji)
-            .onChange(async (value) => {
-              role.emoji = value;
-              await this.plugin.onRolesChanged();
-            }),
-        );
-
-      new Setting(card).setName("Rules").addTextArea((area) => {
-        area
-          .setPlaceholder("Persona and conversation rules")
-          .setValue(role.rules)
-          .onChange(async (value) => {
-            role.rules = value;
-            await this.plugin.onRolesChanged();
+          const steps = guide.createEl("ol");
+          const first = steps.createEl("li", { text: "Open " });
+          first.createEl("a", { text: "Google AI Studio", href: "https://aistudio.google.com/apikey" });
+          first.appendText(" and sign in with your Google account.");
+          steps.createEl("li", { text: "Accept the terms if Google asks. Google then creates your first key for you." });
+          steps.createEl("li", { text: "Copy the key from the list. If the list is empty, click Create API key first." });
+          steps.createEl("li", { text: "Come back here, paste the key below, and click Save and test." });
+          steps.createEl("li", { text: "When you see Connected, you are done. Click the microphone icon on the left and start talking." });
+          guide.createEl("p", {
+            text: "Cost: Google has a free tier with usage limits. Privacy: on the free tier, Google may use what you say and the notes the assistant reads to improve its products. On the paid tier, it does not. Keep sensitive notes out with Excluded folders below.",
           });
-        area.inputEl.rows = 5;
-        area.inputEl.addClass("ttv-role-rules");
-      });
-
-      new Setting(card).setName("Show subtitles").addToggle((toggle) =>
-        toggle.setValue(role.showSubtitles).onChange(async (value) => {
-          role.showSubtitles = value;
-          await this.plugin.onRolesChanged();
-        }),
-      );
-
-      new Setting(card)
-        .setName("Pause seconds")
-        .setDesc(`Silence before the AI responds (max ${MAX_PAUSE_SECONDS} seconds). Leave empty for Gemini default.`)
-        .addText((text) => {
-          text
-            .setPlaceholder("Gemini default")
-            .setValue(role.pauseSeconds === null ? "" : String(role.pauseSeconds))
-            .onChange(() => {
-              const entry = this.pauseInputs.get(role.id);
-              if (entry) entry.dirty = true;
+        },
+      },
+      {
+        name: "Gemini API key",
+        desc: hasKey
+          ? "A key is saved. To replace it, paste a new one."
+          : "Paste your key here. It is kept in Obsidian's secret storage. Don't share it with anyone.",
+        render: (setting) => {
+          const liveHasKey = this.plugin.getApiKey() !== "";
+          setting.setDesc(
+            liveHasKey
+              ? "A key is saved. To replace it, paste a new one."
+              : "Paste your key here. It is kept in Obsidian's secret storage. Don't share it with anyone.",
+          );
+          this.keySetting = setting;
+          let inputEl: HTMLInputElement | null = null;
+          setting
+            .addText((text) => {
+              inputEl = text.inputEl;
+              this.keyInput = text.inputEl;
+              text.inputEl.type = "password";
+              text
+                .setPlaceholder(liveHasKey ? "••••••••" : "Paste your key")
+                .setValue(this.pastedKey)
+                .onChange((value) => {
+                  this.pastedKey = value.trim();
+                });
+            })
+            .addButton((button) =>
+              button
+                .setButtonText("Save and test")
+                .setCta()
+                .onClick(async () => {
+                  button.setDisabled(true);
+                  await this.runConnectionTest();
+                  button.setDisabled(false);
+                }),
+            );
+          return () => {
+            if (this.keySetting === setting) this.keySetting = null;
+            if (this.keyInput === inputEl) this.keyInput = null;
+          };
+        },
+      },
+      {
+        name: "Connection",
+        desc: "Checks that your key works. No audio is sent.",
+        render: (setting) => {
+          this.testSetting = setting;
+          return () => {
+            if (this.testSetting === setting) this.testSetting = null;
+          };
+        },
+      },
+      {
+        type: "page",
+        name: "Advanced",
+        items: [
+          {
+            name: "Use an existing secret",
+            desc: "Only if your Gemini API key is already in Obsidian's secret storage.",
+            render: (setting) => {
+              setting.addComponent((el) =>
+                new SecretComponent(this.app, el)
+                  .setValue(this.plugin.settings.apiKeySecret)
+                  .onChange(async (value) => {
+                    this.plugin.settings.apiKeySecret = value ?? "";
+                    await this.plugin.saveSettings();
+                  }),
+              );
+            },
+          },
+          {
+            name: "Model",
+            desc: "Gemini Live model name. Leave it as is unless you know you need another one.",
+            render: (setting) => {
+              setting.addText((text) =>
+                text
+                  .setPlaceholder("gemini-4-live")
+                  .setValue(this.plugin.settings.model)
+                  .onChange(async (value) => {
+                    this.plugin.settings.model = value.trim() || "gemini-4-live";
+                    await this.plugin.saveSettings();
+                  }),
+              );
+            },
+          },
+        ],
+      },
+      {
+        name: "Excluded folders",
+        desc: "One folder path per line. Notes in these folders are never searched, read, or edited.",
+        render: (setting) => {
+          let areaEl: HTMLTextAreaElement | null = null;
+          setting.addTextArea((area) => {
+            area
+              .setPlaceholder("Private\nJournal/Secret")
+              .setValue(this.plugin.settings.excludedFolders.join("\n"))
+              .onChange(() => {
+                this.excludedDirty = true;
+              });
+            areaEl = area.inputEl;
+            this.excludedEl = area.inputEl;
+            area.inputEl.addEventListener("change", () => {
+              if (this.excludedEl !== area.inputEl) return;
+              void this.commitExcludedFolders();
             });
-          const inputEl = text.inputEl;
-          this.pauseInputs.set(role.id, { inputEl, dirty: false });
-          inputEl.addEventListener("change", () => {
-            if (this.pauseInputs.get(role.id)?.inputEl !== inputEl) return;
-            void this.commitPauseSeconds(role.id);
           });
-        });
-
-      new Setting(card).addButton((button) =>
-        button
-          .setButtonText("Delete")
-          .setWarning()
-          .onClick(async () => {
-            this.plugin.settings.roles = this.plugin.settings.roles.filter((r) => r.id !== role.id);
-            if (this.plugin.settings.selectedRoleId === role.id) {
-              this.plugin.settings.selectedRoleId = VAULT_ROLE_ID;
+          return () => {
+            if (this.excludedEl === areaEl) {
+              void this.commitExcludedFolders();
+              this.excludedEl = null;
             }
-            await this.plugin.onRolesChanged();
-            this.display();
-          }),
-      );
-    }
+          };
+        },
+      },
+      {
+        type: "group",
+        heading: "Roles",
+        items: [
+          ...TEMPLATE_ROLES.map((tmpl): LocalRenderItem => ({
+            name: tmpl.name,
+            desc: "Built-in template (read-only).",
+            render: (setting) => {
+              setting.addButton((button) =>
+                button.setButtonText("Copy as new role").onClick(async () => {
+                  this.plugin.settings.roles.push({
+                    id: crypto.randomUUID(),
+                    name: `${tmpl.name} (copy)`,
+                    emoji: tmpl.emoji,
+                    rules: tmpl.rules,
+                    showSubtitles: tmpl.showSubtitles,
+                    pauseSeconds: tmpl.pauseSeconds,
+                  });
+                  await this.plugin.onRolesChanged();
+                  this.rerender();
+                }),
+              );
+              // Re-renders reuse the row, and Setting.clear() only empties controlEl.
+              setting.infoEl.querySelector(".ttv-template-details")?.remove();
+              const details = setting.infoEl.createEl("details", { cls: "ttv-template-details" });
+              details.createEl("summary", { text: "View template fields" });
+              const info = details.createDiv({ cls: "ttv-template-info" });
+              info.createDiv({ text: `Name: ${tmpl.name}` });
+              info.createDiv({ text: `Icon: ${roleDisplayEmoji(tmpl.emoji)}` });
+              info.createDiv({ text: `Show subtitles: ${tmpl.showSubtitles ? "On" : "Off"}` });
+              info.createDiv({
+                text: `Pause seconds: ${tmpl.pauseSeconds === null ? "Gemini default" : String(tmpl.pauseSeconds)}`,
+              });
+              info.createDiv({ text: "Rules:" });
+              info.createEl("pre", { text: tmpl.rules, cls: "ttv-template-rules" });
+            },
+          })),
+          {
+            name: "Custom roles",
+            desc: "Create or edit custom roles. Changes do not affect a running session.",
+            render: (setting) => {
+              setting.addButton((button) =>
+                button.setButtonText("New role").onClick(async () => {
+                  this.plugin.settings.roles.push({
+                    id: crypto.randomUUID(),
+                    name: "",
+                    emoji: "",
+                    rules: "",
+                    showSubtitles: true,
+                    pauseSeconds: null,
+                  });
+                  await this.plugin.onRolesChanged();
+                  this.rerender();
+                }),
+              );
+            },
+          },
+        ],
+      },
+      ...this.plugin.settings.roles.map((role): LocalGroup => ({
+        type: "group",
+        id: role.id,
+        cls: "ttv-role-card",
+        // Every role has the same row names, so search results would be indistinguishable.
+        items: ([
+          {
+            name: "Name",
+            render: (setting) => {
+              setting.addText((text) =>
+                text
+                  .setPlaceholder("Untitled role")
+                  .setValue(role.name)
+                  .onChange(async (value) => {
+                    role.name = value;
+                    await this.plugin.onRolesChanged();
+                  }),
+              );
+            },
+          },
+          {
+            name: "Icon",
+            desc: "An emoji shown in the panel.",
+            render: (setting) => {
+              setting.addText((text) =>
+                text
+                  .setPlaceholder(DEFAULT_ROLE_EMOJI)
+                  .setValue(role.emoji)
+                  .onChange(async (value) => {
+                    role.emoji = value;
+                    await this.plugin.onRolesChanged();
+                  }),
+              );
+            },
+          },
+          {
+            name: "Rules",
+            render: (setting) => {
+              setting.addTextArea((area) => {
+                area
+                  .setPlaceholder("Persona and conversation rules")
+                  .setValue(role.rules)
+                  .onChange(async (value) => {
+                    role.rules = value;
+                    await this.plugin.onRolesChanged();
+                  });
+                area.inputEl.rows = 5;
+                area.inputEl.addClass("ttv-role-rules");
+              });
+            },
+          },
+          {
+            name: "Show subtitles",
+            render: (setting) => {
+              setting.addToggle((toggle) =>
+                toggle.setValue(role.showSubtitles).onChange(async (value) => {
+                  role.showSubtitles = value;
+                  await this.plugin.onRolesChanged();
+                }),
+              );
+            },
+          },
+          {
+            name: "Pause seconds",
+            desc: `Silence before the AI responds (max ${MAX_PAUSE_SECONDS} seconds). Leave empty for Gemini default.`,
+            render: (setting) => {
+              let inputElRef: HTMLInputElement | null = null;
+              setting.addText((text) => {
+                text
+                  .setPlaceholder("Gemini default")
+                  .setValue(role.pauseSeconds === null ? "" : String(role.pauseSeconds))
+                  .onChange(() => {
+                    const entry = this.pauseInputs.get(role.id);
+                    if (entry && entry.inputEl === text.inputEl) entry.dirty = true;
+                  });
+                inputElRef = text.inputEl;
+                this.pauseInputs.set(role.id, { inputEl: text.inputEl, dirty: false });
+                text.inputEl.addEventListener("change", () => {
+                  if (this.pauseInputs.get(role.id)?.inputEl !== text.inputEl) return;
+                  void this.commitPauseSeconds(role.id);
+                });
+              });
+              return () => {
+                const current = this.pauseInputs.get(role.id);
+                if (current && current.inputEl === inputElRef) {
+                  if (current.dirty) {
+                    void this.commitPauseSeconds(role.id);
+                  }
+                  this.pauseInputs.delete(role.id);
+                }
+              };
+            },
+          },
+          {
+            name: "",
+            searchable: false,
+            render: (setting) => {
+              setting.addButton((button) => {
+                button.setButtonText("Delete");
+                if (requireApiVersion("1.13.0")) {
+                  button.setDestructive();
+                } else {
+                  button.buttonEl.addClass("mod-warning");
+                }
+                button.onClick(async () => {
+                  this.plugin.settings.roles = this.plugin.settings.roles.filter((r) => r.id !== role.id);
+                  if (this.plugin.settings.selectedRoleId === role.id) {
+                    this.plugin.settings.selectedRoleId = VAULT_ROLE_ID;
+                  }
+                  await this.plugin.onRolesChanged();
+                  this.rerender();
+                });
+              });
+            },
+          },
+        ] as LocalRenderItem[]).map((item) => ({ ...item, searchable: false })),
+      })),
+    ];
   }
 
   hide(): void {
@@ -710,7 +872,7 @@ export default class ObsidianVoicePlugin extends Plugin {
   private backgroundedSession: LiveSession | null = null;
 
   private get backupDir(): string {
-    const dir = this.manifest.dir ?? ".obsidian/plugins/talk-to-vault";
+    const dir = this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`;
     return normalizePath(`${dir}/backups`);
   }
 

@@ -98,6 +98,10 @@ function resampleLinear(
   return out;
 }
 
+interface LegacyProcessorNode extends AudioNode {
+  onaudioprocess: ((ev: { inputBuffer: AudioBuffer }) => void) | null;
+}
+
 export class VoiceAudio {
   private stream: MediaStream | null = null;
   private captureCtx: AudioContext | null = null;
@@ -219,8 +223,11 @@ export class VoiceAudio {
     }
 
     if (this.stopped) return;
-    const scriptNode = this.captureCtx.createScriptProcessor(2048, 1, 1);
-    scriptNode.onaudioprocess = (ev: AudioProcessingEvent) => {
+    const legacyCtx = this.captureCtx as unknown as {
+      createScriptProcessor(size: number, inCh: number, outCh: number): LegacyProcessorNode;
+    };
+    const scriptNode = legacyCtx.createScriptProcessor(2048, 1, 1);
+    scriptNode.onaudioprocess = (ev) => {
       const input = ev.inputBuffer.getChannelData(0);
       emitSamples(input);
     };
@@ -291,7 +298,7 @@ export class VoiceAudio {
       if (Date.now() >= deadline) return false;
       // iOS can reject or hang resume() until it releases the interruption, so retry without awaiting.
       for (const c of idle) void c?.resume().catch(() => {});
-      await new Promise((r) => setTimeout(r, 200));
+      await new Promise((r) => window.setTimeout(r, 200));
       if (gen !== this.recoverGen) return true;
     }
   }
@@ -320,7 +327,7 @@ export class VoiceAudio {
         (this.captureNode as AudioWorkletNode).port.onmessage = null;
       }
       if ("onaudioprocess" in this.captureNode) {
-        (this.captureNode as ScriptProcessorNode).onaudioprocess = null;
+        (this.captureNode as LegacyProcessorNode).onaudioprocess = null;
       }
       this.captureNode = null;
     }

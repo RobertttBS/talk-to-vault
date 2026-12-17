@@ -147,8 +147,8 @@ export class LiveSession {
   private awaitingHandover = false;
   private reconnectAttempts = 0;
   private stopped = false;
-  private silenceTimer: ReturnType<typeof setTimeout> | null = null;
-  private silenceEndTimer: ReturnType<typeof setTimeout> | null = null;
+  private silenceTimer: number | null = null;
+  private silenceEndTimer: number | null = null;
   private awaitingSilenceReply = false;
   private readonly cancelledToolCallIds = new Set<string>();
   private messageQueue: Promise<void> = Promise.resolve();
@@ -471,10 +471,10 @@ export class LiveSession {
         if (this.awaitingSilenceReply) {
           this.awaitingSilenceReply = false;
           if (this.silenceEndTimer !== null) {
-            clearTimeout(this.silenceEndTimer);
+            window.clearTimeout(this.silenceEndTimer);
             this.silenceEndTimer = null;
           }
-          this.silenceEndTimer = setTimeout(() => {
+          this.silenceEndTimer = window.setTimeout(() => {
             if (!this.stopped) {
               this.stop("Session ended after silence timeout");
             }
@@ -546,7 +546,7 @@ export class LiveSession {
     this.awaitingSilenceReply = false;
     if (this.stopped) return;
 
-    this.silenceTimer = setTimeout(() => {
+    this.silenceTimer = window.setTimeout(() => {
       if (this.stopped) return;
       this.awaitingSilenceReply = true;
       this.sendJson({
@@ -554,7 +554,7 @@ export class LiveSession {
           text: this.options.role ? SILENCE_SYSTEM_MESSAGE_ROLE : SILENCE_SYSTEM_MESSAGE,
         },
       });
-      this.silenceEndTimer = setTimeout(() => {
+      this.silenceEndTimer = window.setTimeout(() => {
         if (!this.stopped) {
           this.stop("Gemini stopped responding. Start a new session to continue.", true);
         }
@@ -564,11 +564,11 @@ export class LiveSession {
 
   private clearSilenceTimers(): void {
     if (this.silenceTimer !== null) {
-      clearTimeout(this.silenceTimer);
+      window.clearTimeout(this.silenceTimer);
       this.silenceTimer = null;
     }
     if (this.silenceEndTimer !== null) {
-      clearTimeout(this.silenceEndTimer);
+      window.clearTimeout(this.silenceEndTimer);
       this.silenceEndTimer = null;
     }
   }

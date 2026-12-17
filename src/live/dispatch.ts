@@ -283,7 +283,7 @@ function asStringArray(value: unknown, field: string): string[] {
   if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
     throw new Error(`Invalid or missing string[] parameter: ${field}`);
   }
-  return value;
+  return value as string[];
 }
 
 export class ToolDispatcher {
@@ -328,7 +328,7 @@ export class ToolDispatcher {
     while (this.lastTranscriptAt > 0) {
       const remaining = this.confirmSettleMs - (Date.now() - this.lastTranscriptAt);
       if (remaining <= 0) break;
-      await new Promise<void>((resolve) => setTimeout(resolve, remaining));
+      await new Promise<void>((resolve) => window.setTimeout(resolve, remaining));
     }
   }
 
