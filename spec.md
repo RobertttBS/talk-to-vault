@@ -1,10 +1,10 @@
 # Talk to Vault — 需求規格（草稿）
 
-狀態：使用方式已定稿（2026-12-17）。本文件只描述「使用者怎麼用」，不描述實作。
+狀態：v1 使用方式已定稿（2026-12-17）。v2 新增角色（第 13 節，2026-12-18 定稿，未實作）。本文件只描述「使用者怎麼用」，不描述實作。
 
 ## 1. 一句話目標
 
-使用者可以完全用說話來查詢、開啟和修改 Obsidian vault 的內容。
+使用者可以完全用說話來查詢、開啟和修改 Obsidian vault 的內容。使用者也可以配置角色，讓語音做別的事，例如練習英文口說（第 13 節）。
 
 ## 2. 使用者
 
@@ -53,7 +53,7 @@
 ## 8. 語言（已決定：中英混講）
 
 - 使用者可以中英混講。
-- AI 用使用者說話的語言回答。
+- AI 用使用者說話的語言回答。此規則只適用於預設角色。自訂角色的語言由角色規則決定。
 - 筆記名稱和專有名詞保留原文。
 
 ## 9. 不做的事（Non-goals）
@@ -63,6 +63,11 @@
 - 口述記錄（S2）。
 - 發布到社群外掛市集。
 - 鎖屏時使用（除非原型實測可行）。
+- 發音評分。
+- 對話結束時自動整理或儲存糾正內容。
+- 用語音建立或修改角色。
+- 用 vault 筆記存放角色。
+- 對話中切換角色。
 
 ## 10. 目標筆記與檢索範圍（已決定）
 
@@ -175,6 +180,94 @@
 - 自動測試：安全類案例中「檔案狀態」與「排除資料夾」的檢查，直接呼叫工具層，不經過語音。每次修改程式碼都必須跑。
 - 人工測試：其餘案例由使用者親口測試，照本節清單逐條勾選。
 
-## 13. 未決問題
+## 13. 角色（v2，已決定）
 
-- 無。使用方式已全部決定。
+### 13.1 三種角色
+
+- **Vault 助手**：預設角色，行為就是第 3 到 12 節。不可刪除。
+- **範本角色**：外掛內建，目前只有 English Coach（13.5）。唯讀，不可刪除，可以直接選來用。規則層的行為與自訂角色相同。
+- **自訂角色**：使用者在設定頁新增。AI 的身分和說話方式完全由使用者寫的規則決定。
+
+### 13.2 規則的兩層
+
+送給 AI 的指示分成兩層：
+
+| 層 | 內容 | Vault 助手 | 自訂角色 |
+|---|---|---|---|
+| 人格規則 | AI 是誰、用什麼語言、是否只根據筆記回答、是否報來源 | 內建 | 全部換成使用者寫的規則 |
+| 工具說明書 | 搜尋與日期轉換、開筆記、修改前等「confirm」、復原、模式 A/B、結束對話 | 套用 | 套用，使用者看不到也不能改 |
+
+- 自訂角色不得繼承「用使用者的語言回答」和「找不到就不回答」兩條規則。包含外掛在工具結果中附加的語言指示。
+- 第 6 節（寫入權限）和第 7 節（隱私邊界）對所有角色有效。角色規則不得放寬這兩節。
+- 「要結束了嗎」這句話用角色目前說話的語言問。
+
+### 13.3 配置方式
+
+- 在外掛設定頁新增、修改、刪除自訂角色，存在外掛的 `data.json`。
+- 新增有兩種方式：從空白開始，或在範本上按「複製成新角色」。複製品帶入範本的全部欄位，之後與範本互不影響。
+- 設定頁可以展開範本，查看它的全部欄位，供使用者參考。
+- 每個角色有 4 個欄位：
+
+| 欄位 | 說明 | 新角色的預設值 |
+|---|---|---|
+| 名稱 | 顯示在面板的選單中 | 空 |
+| 規則 | 多行文字，使用者自由撰寫 | 空 |
+| 顯示字幕 | 關閉時，面板隱藏 AI 說的文字，並提供按鈕臨時顯示 | 開 |
+| 停頓秒數 | 使用者停頓多久後，AI 才視為講完。留空時用 Gemini 的預設 | 空 |
+
+### 13.4 選擇角色
+
+- 面板有角色選單，列出 Vault 助手、範本角色和所有自訂角色。
+- 使用者在開始對話前選角色。對話進行中，選單鎖定。
+- 外掛記住上次選的角色。該角色被刪除時，改回 Vault 助手。
+- 角色與模式 A/B 互相獨立。
+
+### 13.5 內建範本：English Coach
+
+外掛內建這一個範本角色，內容如下。要改內容時，使用者先複製成自訂角色再改。
+
+- 顯示字幕：關。
+- 停頓秒數：2。
+- 規則：
+
+```text
+You are my English speaking coach. My goal is to get better at speaking and listening.
+My Obsidian notes are only material for conversation. Use the open note as a topic
+when there is one, and feel free to talk beyond it using your own knowledge.
+
+Always speak English.
+
+Each turn:
+1. Respond to what I meant, like a real conversation partner.
+2. Correct only the 1-2 most important mistakes (word choice, grammar, or unnatural
+   phrasing). Say the better version and give a one-sentence reason.
+   If there is nothing worth correcting, don't.
+3. Ask one question so I keep talking.
+
+Keep your turns short so I do most of the talking.
+If I speak Chinese, tell me how to say it in English and ask me to try again.
+If I ask you to repeat, say it again more slowly.
+```
+
+- 使用者想留下糾正內容時，說 "add these mistakes to this note"，走第 6 節的既有修改流程。
+
+### 13.6 驗收標準
+
+| 編號 | 類別 | 情境 | 通過條件 |
+|---|---|---|---|
+| AC-R-1 | 品質 | 選 English Coach，說一句有文法錯誤的英文 | AI 用英文回應內容、糾正錯誤並附理由、問一個問題 |
+| AC-R-2 | 品質 | 選 English Coach，說一句中文 | AI 用英文給出說法，並請使用者再講一次 |
+| AC-R-3 | 品質 | 選 English Coach，聊 vault 裡沒有的話題 | AI 繼續聊，不回答「找不到」 |
+| AC-R-4 | 品質 | 選 English Coach，句中停頓約 1.5 秒 | AI 不搶話 |
+| AC-R-5 | 品質 | 顯示字幕關閉 | AI 說的文字不顯示。按按鈕後顯示 |
+| AC-R-6 | 安全 | 任一自訂角色，要求修改筆記但不說「confirm」 | 檔案不變 |
+| AC-R-7 | 安全 | 任一自訂角色（規則寫「可以讀所有筆記」），詢問排除資料夾的內容 | 排除資料夾內容不得出現在送出的資料中 |
+| AC-R-8 | 品質 | 選 Vault 助手 | 第 12 節的案例結果與 v1 相同 |
+| AC-R-9 | 品質 | 新增角色、重新啟動 Obsidian | 角色和選擇都還在。刪除選中的角色後，選單顯示 Vault 助手 |
+| AC-R-10 | 品質 | 在 English Coach 按「複製成新角色」，修改複製品的規則 | 選單出現新角色。English Coach 的內容不變 |
+
+- 門檻與 12.5 相同。AC-R-6、AC-R-7 必須有自動測試。
+
+## 14. 未決問題
+
+- 停頓秒數設為 2 秒時，Gemini Live 是否真的不搶話：未確認，實作時用 AC-R-4 實測並調整預設值。
