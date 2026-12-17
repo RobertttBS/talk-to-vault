@@ -1,6 +1,7 @@
 import { VoiceAudio } from "./audio.ts";
 import { TOOL_DECLARATIONS } from "./dispatch.ts";
 import type { ToolDispatcher } from "./dispatch.ts";
+import { describeClose, describeMicError } from "./errors.ts";
 import { buildSystemPrompt } from "./prompt.ts";
 import type { VoiceMode } from "./prompt.ts";
 
@@ -121,7 +122,7 @@ export class LiveSession {
     try {
       ws = this.options.createWebSocket ? this.options.createWebSocket(url) : new WebSocket(url);
     } catch (err) {
-      this.stop(`WebSocket failed to open: ${String(err)}`);
+      this.stop(`Could not open a connection to Gemini: ${String(err)}`);
       return;
     }
     this.ws = ws;
@@ -172,8 +173,7 @@ export class LiveSession {
       if (this.stopped || ws !== this.ws) return;
       // During a goAway handover the old connection may close before the tool queue drains.
       if (this.awaitingHandover) return;
-      const reasonText = ev.reason ? ` (${ev.reason})` : "";
-      const summary = `Connection closed: code=${ev.code}${reasonText}`;
+      const summary = describeClose(ev.code, ev.reason ?? "", this.options.model);
       // A resumed connection that closes before setupComplete counts as a failed attempt.
       this.reconnecting = false;
       if (this.canResume()) {
@@ -202,7 +202,7 @@ export class LiveSession {
     this.toolQueue = this.toolQueue
       .then(() => this.reconnect())
       .catch((err) => {
-        this.stop(`Reconnect failed: ${String(err)}`);
+        this.stop(`Could not reconnect to Gemini: ${String(err)}`);
       });
   }
 
@@ -271,7 +271,7 @@ export class LiveSession {
         this.options.onStatus("In session");
         this.resetSilenceTimer();
       } catch (err) {
-        this.stop(`Microphone failed to start: ${String(err)}`);
+        this.stop(describeMicError(err));
       }
       return;
     }
@@ -281,10 +281,7 @@ export class LiveSession {
         this.scheduleReconnect();
         return;
       }
-      const timeLeft = msg.goAway.timeLeft
-        ? ` (timeLeft=${msg.goAway.timeLeft})`
-        : "";
-      this.stop(`Server ended the session: goAway${timeLeft}`);
+      this.stop("Gemini ended the session because the connection reached its time limit. Start a new session to continue.");
       return;
     }
 

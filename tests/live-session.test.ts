@@ -143,7 +143,7 @@ test("2. an unexpected close resumes too, and gives up after repeated failures",
   await flush();
   assert.equal(sockets.length, 3);
   assert.equal(ended.length, 1);
-  assert.match(ended[0], /code=1007/);
+  assert.match(ended[0], /code 1007/);
 });
 
 test("3. without a resumption handle, goAway still ends the session", async (t) => {
@@ -155,5 +155,5 @@ test("3. without a resumption handle, goAway still ends the session", async (t) 
   await flush();
   assert.equal(sockets.length, 1);
   assert.equal(ended.length, 1);
-  assert.match(ended[0], /goAway/);
+  assert.match(ended[0], /time limit/);
 });

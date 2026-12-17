@@ -50,6 +50,7 @@ Open **Settings → Talk to Vault**:
 | Setting | What it does |
 |---|---|
 | **Gemini API key** | Pick or create a secret that holds your key. Obsidian keeps it in its secret storage. |
+| **Test connection** | Checks that the key and the model work, with a short connection and no audio. |
 | **Model** | The Gemini Live model. Default: `gemini-4-live`. |
 | **Excluded folders** | One folder path per line, not case-sensitive. Notes in these folders are never searched, read, or edited. Changes apply right away, also during a voice session. |
 

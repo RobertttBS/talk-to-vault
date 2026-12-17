@@ -12,6 +12,7 @@ import {
 } from "obsidian";
 import { ToolDispatcher } from "./live/dispatch.ts";
 import type { EditProposalPreview, Host } from "./live/dispatch.ts";
+import { testConnection } from "./live/errors.ts";
 import { LiveSession } from "./live/gemini-live.ts";
 import type { VoiceMode } from "./live/prompt.ts";
 import { EditSession } from "./tools/edit.ts";
@@ -147,6 +148,29 @@ class ObsidianVoiceSettingTab extends PluginSettingTab {
             await this.plugin.saveSettings();
           }),
       );
+
+    const testSetting = new Setting(containerEl)
+      .setName("Test connection")
+      .setDesc("Checks the API key and model with a short connection to Gemini. No audio is sent.");
+    testSetting.addButton((button) =>
+      button.setButtonText("Test").onClick(async () => {
+        const apiKey = this.plugin.getApiKey();
+        if (!apiKey) {
+          testSetting.setDesc("Pick or create the secret with your Gemini API key first.");
+          return;
+        }
+        button.setDisabled(true);
+        button.setButtonText("Testing...");
+        const result = await testConnection({ apiKey, model: this.plugin.settings.model });
+        button.setDisabled(false);
+        button.setButtonText("Test");
+        testSetting.setDesc(
+          result.ok
+            ? `Connected. The key and the model "${this.plugin.settings.model}" work.`
+            : result.message,
+        );
+      }),
+    );
 
     new Setting(containerEl)
       .setName("Model")
@@ -363,11 +387,29 @@ export default class ObsidianVoicePlugin extends Plugin {
     await this.startSession();
   }
 
-  private async startSession(): Promise<void> {
+  getApiKey(): string {
     const id = this.settings.apiKeySecret;
-    const apiKey = (id && this.app.secretStorage.getSecret(id))?.trim() ?? "";
+    return (id && this.app.secretStorage.getSecret(id))?.trim() ?? "";
+  }
+
+  openSettings(): void {
+    // app.setting is not in the public typings, but it is how plugins open their own settings tab.
+    const setting = (this.app as unknown as {
+      setting?: { open(): void; openTabById(id: string): void };
+    }).setting;
+    setting?.open();
+    setting?.openTabById(this.manifest.id);
+  }
+
+  private async startSession(): Promise<void> {
+    const apiKey = this.getApiKey();
     if (!apiKey) {
-      new Notice("Enter your Gemini API key in the Talk to Vault settings first.");
+      const fragment = createFragment((f) => {
+        f.createDiv({ text: "Talk to Vault needs a Gemini API key before you can start." });
+        const button = f.createEl("button", { text: "Open settings" });
+        button.addEventListener("click", () => this.openSettings());
+      });
+      new Notice(fragment, 10_000);
       return;
     }
 
