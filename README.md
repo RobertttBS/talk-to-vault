@@ -2,7 +2,9 @@
 
 Talk to your notes in a live voice conversation. Ask questions about your vault, open notes by name, and edit the current note. Every edit is shown or summarized first, and nothing is written until you say "confirm".
 
-Powered by the Gemini Live API. You bring your own API key. There is no backend and no account.
+Powered by the Gemini Live API. It requires a Google account and your own Gemini API key, which has a free tier. The plugin itself has no backend and no account of its own.
+
+![Talk to Vault side panel answering a question about a meeting note and proposing an edit](assets/screenshot.png)
 
 > Status: early prototype. Desktop only for now. Mobile is not tested yet.
 
@@ -42,7 +44,7 @@ Use the **Role** menu at the top of the side panel to choose who you are talking
 ## Requirements
 
 - Obsidian 1.11.4 or later, on desktop.
-- A Gemini API key from [Google AI Studio](https://aistudio.google.com/). Usage is billed to your Google account under Google's terms.
+- A Google account and a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey). Google has a free tier with usage limits. Paid usage is billed to your Google account under Google's terms.
 - A microphone, and permission for Obsidian to use it.
 
 ## Installation

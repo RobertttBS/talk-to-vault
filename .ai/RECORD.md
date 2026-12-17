@@ -143,7 +143,7 @@ Verification: Not applicable (decision).
 
 - TODO: Publish to the community directory.
   Priority: medium.
-  Next action: user checks the secret-storage setting in Obsidian; then GitHub Release `0.1.0` (`main.js`, `manifest.json`, `styles.css`), make the repo public, PR to `obsidianmd/obsidian-releases`.
+  Next action: user runs one real voice session; user decides new public repo vs. making this one public; then GitHub Release `0.1.0` (`main.js`, `manifest.json`, `styles.css`) and submission on the web at community.obsidian.md (no longer a PR to `obsidianmd/obsidian-releases`).
 - TODO: Mobile milestone (M2).
   Priority: high.
   Next action: write `plan-m2.md` for AC-C-5, AC-C-6 and mobile search speed.
