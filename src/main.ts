@@ -239,15 +239,9 @@ class RestoreConfirmModal extends Modal {
           ? `${this.notePath} no longer exists. Restoring creates it again with the version from ${formatBackupTime(this.backupTime)}.`
           : `This replaces ${this.notePath} with the version from ${formatBackupTime(this.backupTime)}. The current content is backed up first, so you can restore it again from this command.`,
     });
-    const diffBox = contentEl.createEl("div");
-    diffBox.style.maxHeight = "50vh";
-    diffBox.style.overflowY = "auto";
+    const diffBox = contentEl.createEl("div", { cls: "ttv-restore-diff" });
     renderDiff(diffBox, this.currentContent ?? "", this.backupContent);
-    const buttons = contentEl.createEl("div");
-    buttons.style.display = "flex";
-    buttons.style.justifyContent = "flex-end";
-    buttons.style.gap = "8px";
-    buttons.style.marginTop = "12px";
+    const buttons = contentEl.createEl("div", { cls: "ttv-restore-actions" });
     buttons.createEl("button", { text: "Cancel" }).addEventListener("click", () => this.close());
     buttons
       .createEl("button", { text: "Restore", cls: "mod-cta" })
@@ -433,11 +427,9 @@ class ObsidianVoiceSettingTab extends PluginSettingTab {
           }),
         );
 
-      const details = containerEl.createEl("details");
-      details.style.marginBottom = "12px";
+      const details = containerEl.createEl("details", { cls: "ttv-template-details" });
       details.createEl("summary", { text: "View template fields" });
-      const info = details.createEl("div");
-      info.style.padding = "8px 0";
+      const info = details.createEl("div", { cls: "ttv-template-info" });
       info.createEl("div", { text: `Name: ${tmpl.name}` });
       info.createEl("div", { text: `Icon: ${roleDisplayEmoji(tmpl.emoji)}` });
       info.createEl("div", { text: `Show subtitles: ${tmpl.showSubtitles ? "On" : "Off"}` });
@@ -445,11 +437,7 @@ class ObsidianVoiceSettingTab extends PluginSettingTab {
         text: `Pause seconds: ${tmpl.pauseSeconds === null ? "Gemini default" : String(tmpl.pauseSeconds)}`,
       });
       info.createEl("div", { text: "Rules:" });
-      const pre = info.createEl("pre", { text: tmpl.rules });
-      pre.style.whiteSpace = "pre-wrap";
-      pre.style.padding = "8px";
-      pre.style.border = "1px solid var(--background-modifier-border)";
-      pre.style.borderRadius = "4px";
+      info.createEl("pre", { text: tmpl.rules, cls: "ttv-template-rules" });
     }
 
     new Setting(containerEl)
@@ -471,11 +459,7 @@ class ObsidianVoiceSettingTab extends PluginSettingTab {
       );
 
     for (const role of this.plugin.settings.roles) {
-      const card = containerEl.createEl("div");
-      card.style.border = "1px solid var(--background-modifier-border)";
-      card.style.borderRadius = "6px";
-      card.style.padding = "12px";
-      card.style.marginBottom = "12px";
+      const card = containerEl.createEl("div", { cls: "ttv-role-card" });
 
       new Setting(card).setName("Name").addText((text) =>
         text
@@ -509,7 +493,7 @@ class ObsidianVoiceSettingTab extends PluginSettingTab {
             await this.plugin.onRolesChanged();
           });
         area.inputEl.rows = 5;
-        area.inputEl.style.width = "100%";
+        area.inputEl.addClass("ttv-role-rules");
       });
 
       new Setting(card).setName("Show subtitles").addToggle((toggle) =>
@@ -767,7 +751,7 @@ export default class ObsidianVoicePlugin extends Plugin {
     if (this.ribbonEl) {
       // Colour the mic while a session runs, so it is clear the microphone is on.
       this.ribbonEl.toggleClass("is-active", active);
-      this.ribbonEl.style.color = active ? "var(--interactive-accent)" : "";
+      this.ribbonEl.toggleClass("ttv-ribbon-active", active);
       this.ribbonEl.setAttribute("aria-label", active ? "Stop voice session" : "Start voice session");
     }
     if (!this.statusBarEl) return;

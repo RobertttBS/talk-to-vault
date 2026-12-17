@@ -580,3 +580,86 @@ body:not(.is-mobile) .mod-right-split .ttv-dock-wrap {
   padding: var(--size-4-2) 0;
   color: var(--text-muted);
 }
+
+/* Restore backup modal */
+.ttv-restore-diff {
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+.ttv-restore-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+/* Settings: role templates and custom role cards */
+details.ttv-template-details {
+  margin-bottom: 12px;
+}
+
+.ttv-template-details .ttv-template-info {
+  padding: 8px 0;
+}
+
+.ttv-template-details .ttv-template-info pre.ttv-template-rules {
+  white-space: pre-wrap;
+  padding: 8px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+}
+
+.ttv-role-card {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  padding: 12px;
+  margin-bottom: 12px;
+}
+
+.ttv-role-card .setting-item-control textarea.ttv-role-rules {
+  width: 100%;
+}
+
+/* Ribbon icon active state */
+.side-dock-ribbon-action.ttv-ribbon-active,
+.side-dock-ribbon-action.ttv-ribbon-active:hover,
+.side-dock-ribbon-action.is-active.ttv-ribbon-active,
+.side-dock-ribbon-action.is-active.ttv-ribbon-active:hover {
+  color: var(--interactive-accent);
+}
+
+/* Diff renderer */
+.ttv-diff {
+  font-family: var(--font-monospace);
+  font-size: var(--font-smaller);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  padding: 4px 0;
+}
+
+.ttv-diff-empty {
+  padding: 0 8px;
+}
+
+.ttv-diff-line {
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding: 0 8px;
+}
+
+.ttv-diff-line.ttv-diff-gap,
+.ttv-diff-line.ttv-diff-same {
+  color: var(--text-muted);
+}
+
+.ttv-diff-line.ttv-diff-add {
+  color: var(--text-success);
+  background: rgba(var(--color-green-rgb), 0.1);
+}
+
+.ttv-diff-line.ttv-diff-del {
+  color: var(--text-error);
+  background: rgba(var(--color-red-rgb), 0.1);
+  text-decoration: line-through;
+}

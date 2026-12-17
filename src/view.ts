@@ -25,38 +25,27 @@ export interface VoiceViewActions {
 /** Shows what changes between two versions of a note: added, removed, and folded unchanged lines. */
 export function renderDiff(parent: HTMLElement, oldContent: string, newContent: string): void {
   const rows = compactDiff(lineDiff(oldContent, newContent));
-  const box = parent.createEl("div");
-  box.style.fontFamily = "var(--font-monospace)";
-  box.style.fontSize = "var(--font-smaller)";
-  box.style.border = "1px solid var(--background-modifier-border)";
-  box.style.borderRadius = "4px";
-  box.style.padding = "4px 0";
+  const box = parent.createEl("div", { cls: "ttv-diff" });
   if (rows.length === 0) {
-    box.createEl("div", { text: "(no changes)" }).style.padding = "0 8px";
+    box.createEl("div", { text: "(no changes)", cls: "ttv-diff-empty" });
     return;
   }
   for (const row of rows) {
-    const line = box.createEl("div");
-    line.style.whiteSpace = "pre-wrap";
-    line.style.wordBreak = "break-word";
-    line.style.padding = "0 8px";
+    const line = box.createEl("div", { cls: "ttv-diff-line" });
     if (row.type === "gap") {
       line.setText(`… ${row.count} unchanged line${row.count === 1 ? "" : "s"}`);
-      line.style.color = "var(--text-muted)";
+      line.addClass("ttv-diff-gap");
       continue;
     }
     if (row.type === "add") {
       line.setText(`+ ${row.text}`);
-      line.style.color = "var(--text-success)";
-      line.style.background = "rgba(var(--color-green-rgb), 0.1)";
+      line.addClass("ttv-diff-add");
     } else if (row.type === "del") {
       line.setText(`− ${row.text}`);
-      line.style.color = "var(--text-error)";
-      line.style.background = "rgba(var(--color-red-rgb), 0.1)";
-      line.style.textDecoration = "line-through";
+      line.addClass("ttv-diff-del");
     } else {
       line.setText(`  ${row.text}`);
-      line.style.color = "var(--text-muted)";
+      line.addClass("ttv-diff-same");
     }
   }
 }
