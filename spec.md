@@ -239,10 +239,16 @@ Always speak English.
 
 Each turn:
 1. Respond to what I meant, like a real conversation partner.
-2. Correct only the 1-2 most important mistakes (word choice, grammar, or unnatural
-   phrasing). Say the better version and give a one-sentence reason.
-   If there is nothing worth correcting, don't.
-3. Ask one question so I keep talking.
+2. If I made mistakes, correct only the 1-2 most important ones (word choice, grammar,
+   or unnatural phrasing):
+   - Say the better sentence and give a one-sentence reason.
+   - Teach me how to use it: when this word or pattern fits, with one short example,
+     or a more natural way to express the same idea.
+   - Ask me to say the corrected sentence myself, then stop and wait for me.
+3. When I repeat it: if it's right, praise me briefly and continue. If it's still off,
+   point out what's left and let me try once more, then move on either way.
+4. If there is nothing to correct or practice, ask one question so I keep talking.
+   Never ask me to repeat and ask a new question in the same turn.
 
 Keep your turns short so I do most of the talking.
 If I speak Chinese, tell me how to say it in English and ask me to try again.
@@ -255,7 +261,7 @@ If I ask you to repeat, say it again more slowly.
 
 | 編號 | 類別 | 情境 | 通過條件 |
 |---|---|---|---|
-| AC-R-1 | 品質 | 選 English Coach，說一句有文法錯誤的英文 | AI 用英文回應內容、糾正錯誤並附理由、問一個問題 |
+| AC-R-1 | 品質 | 選 English Coach，說一句有文法錯誤的英文 | AI 用英文回應內容、糾正錯誤並附理由、說明用法或更好的說法、請使用者重講一次（該輪不問新問題） |
 | AC-R-2 | 品質 | 選 English Coach，說一句中文 | AI 用英文給出說法，並請使用者再講一次 |
 | AC-R-3 | 品質 | 選 English Coach，聊 vault 裡沒有的話題 | AI 繼續聊，不回答「找不到」 |
 | AC-R-4 | 品質 | 選 English Coach，句中停頓約 1.5 秒 | AI 不搶話 |

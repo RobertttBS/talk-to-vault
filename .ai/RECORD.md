@@ -36,6 +36,14 @@ Verification: Not applicable (decision).
 ## Recent completed work
 
 - Date: 2026-12-18
+  Outcome: Fixed the 6 code-review findings on the uncommitted roles work (implemented by Gemini, reviewed by Claude): panel keeps the running session's role, pause seconds capped at 30 and saved on commit, malformed role fields get defaults, subtitle reveal lasts the model turn. Repeat-after-me unlocking an edit is mitigated by a role prompt rule only; the confirmation gate still cannot tell practice speech from a real "confirm".
+  Verification: 56/56 tests, build OK, one-off stubbed run of the panel role, reveal and pause-commit logic. Not checked in Obsidian or against the real Gemini Live API.
+
+- Date: 2026-12-18
+  Outcome: Roles (`spec.md` section 13) implemented on branch `feat/roles` (by Gemini, reviewed by Claude): built-in English Coach template, custom roles in `data.json`, role dropdown in the panel, per-role subtitles and pause seconds.
+  Verification: 54/54 tests (incl. AC-R-6, AC-R-7), build OK, Vault assistant prompt byte-identical to v1 in modes A and B. Not checked in Obsidian or against the real Gemini Live API (AC-R-1..5, AC-R-9, AC-R-10, `silenceDurationMs`).
+
+- Date: 2026-12-18
   Outcome: Fixed the 10 code-review findings on branch `claude/project-thread-6526i8` (implemented by Gemini, reviewed by Claude): excluded folders commit on blur/close, apply_edit race recheck, 700 ms settle before a spoken confirmation is used, undo respects exclusions and skips blocked entries, reconnect queues non-audio messages and keeps the current mode. Test vault copy now skips local backups.
   Verification: 49/49 tests, build OK. Not checked in Obsidian (settings blur/close, real goAway handover, spoken confirm latency).
 

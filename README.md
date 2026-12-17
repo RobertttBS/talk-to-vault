@@ -19,6 +19,14 @@ Powered by the Gemini Live API. You bring your own API key. There is no backend 
 - **Keeps private folders private.** Notes in excluded folders are never searched, read, edited, or sent.
 - **Handles mixed languages.** It answers in the language you speak, including Chinese mixed with English. Note names and terms are kept as written.
 
+## Roles
+
+Use the **Role** dropdown in the side panel to choose who you are talking to before starting a session (the selector is locked while a session is running):
+
+- **Vault assistant** (default): answers strictly from your vault in the language you speak.
+- **English Coach** (built-in read-only template): conversational English coach that speaks English, corrects key mistakes, hides AI subtitles by default (with a per-row **Show** button), and uses a 2-second pause timeout.
+- **Custom roles**: add, copy from templates, edit, or delete roles under **Settings → Talk to Vault → Roles**. Each role configures **Name**, **Rules**, **Show subtitles**, and **Pause seconds** (leave empty for Gemini's default). Edit safety (requiring `"confirm"` / 「確認」) and excluded folders apply to all roles.
+
 ## Edit safety
 
 - An edit is a proposal first. In mode A the side panel shows it as a diff: added lines in green, removed lines in red and struck through, and unchanged parts folded. The whole new note is one click away.

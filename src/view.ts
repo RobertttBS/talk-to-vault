@@ -1,6 +1,8 @@
 import { ItemView, WorkspaceLeaf } from "obsidian";
 import type { EditProposalPreview } from "./live/dispatch.ts";
 import type { VoiceMode } from "./live/prompt.ts";
+import { TEMPLATE_ROLES, VAULT_ROLE_ID } from "./roles.ts";
+import type { Role } from "./roles.ts";
 import { compactDiff, lineDiff } from "./tools/diff.ts";
 
 /** What the panel's buttons ask the plugin to do. */
@@ -8,6 +10,7 @@ export interface VoiceViewActions {
   confirmEdit(proposalId: string): void;
   cancelEdit(proposalId: string): void;
   toggleMode(): void;
+  selectRole(roleId: string): void;
 }
 
 /** Shows what changes between two versions of a note: added, removed, and folded unchanged lines. */
@@ -54,21 +57,38 @@ export const VIEW_TYPE_VOICE = "talk-to-vault-view";
 export interface TranscriptEntry {
   speaker: "user" | "ai";
   text: string;
+  revealed?: boolean;
 }
 
 export interface VoiceViewState {
   status: string;
   mode: VoiceMode;
+  customRoles: Role[];
+  selectedRoleId: string;
+  sessionActive: boolean;
+  sessionRole: { id: string; name: string } | null;
+  hideAiSubtitles: boolean;
+  aiTurnRevealed: boolean;
   transcripts: TranscriptEntry[];
   openTurnSpeaker: "user" | "ai" | null;
   sources: string[];
   proposal: EditProposalPreview | null;
 }
 
-export function createInitialViewState(mode: VoiceMode): VoiceViewState {
+export function createInitialViewState(
+  mode: VoiceMode,
+  customRoles: Role[] = [],
+  selectedRoleId: string = VAULT_ROLE_ID,
+): VoiceViewState {
   return {
     status: "Not connected",
     mode,
+    customRoles,
+    selectedRoleId,
+    sessionActive: false,
+    sessionRole: null,
+    hideAiSubtitles: false,
+    aiTurnRevealed: false,
     transcripts: [],
     openTurnSpeaker: null,
     sources: [],
@@ -79,6 +99,7 @@ export function createInitialViewState(mode: VoiceMode): VoiceViewState {
 export class VoiceView extends ItemView {
   private readonly state: VoiceViewState;
   private statusEl: HTMLElement | null = null;
+  private roleSelectEl: HTMLSelectElement | null = null;
   private modeEl: HTMLElement | null = null;
   private transcriptListEl: HTMLElement | null = null;
   private activeTranscriptTextEl: HTMLElement | null = null;
@@ -111,6 +132,7 @@ export class VoiceView extends ItemView {
 
   async onClose(): Promise<void> {
     this.statusEl = null;
+    this.roleSelectEl = null;
     this.modeEl = null;
     this.transcriptListEl = null;
     this.activeTranscriptTextEl = null;
@@ -133,6 +155,24 @@ export class VoiceView extends ItemView {
     header.style.flex = "0 0 auto";
     header.createEl("h4", { text: "Talk to Vault" });
     this.statusEl = header.createEl("div");
+    const roleRow = header.createEl("div");
+    roleRow.style.display = "flex";
+    roleRow.style.alignItems = "center";
+    roleRow.style.gap = "8px";
+    roleRow.style.margin = "4px 0";
+    roleRow.createEl("span", { text: "Role:" });
+    this.roleSelectEl = roleRow.createEl("select");
+    this.roleSelectEl.setAttribute("aria-label", "Role");
+    this.roleSelectEl.addEventListener("change", () => {
+      if (!this.roleSelectEl) return;
+      if (this.state.sessionActive) {
+        this.roleSelectEl.value = this.state.sessionRole?.id ?? this.state.selectedRoleId;
+        return;
+      }
+      this.actions.selectRole(this.roleSelectEl.value);
+    });
+    this.renderRoleSelect();
+
     const modeRow = header.createEl("div");
     modeRow.style.display = "flex";
     modeRow.style.alignItems = "center";
@@ -188,6 +228,49 @@ export class VoiceView extends ItemView {
     const el = this.transcriptListEl;
     if (!el) return false;
     return el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+  }
+
+  private renderRoleSelect(): void {
+    if (!this.roleSelectEl) return;
+    this.roleSelectEl.empty();
+
+    const activeRole = this.state.sessionActive ? this.state.sessionRole : null;
+    const optionIds = new Set<string>();
+    const addOption = (id: string, label: string) => {
+      optionIds.add(id);
+      this.roleSelectEl!.createEl("option", { value: id, text: label });
+    };
+
+    addOption(VAULT_ROLE_ID, "Vault assistant");
+    for (const tmpl of TEMPLATE_ROLES) {
+      addOption(tmpl.id, tmpl.name);
+    }
+    for (const role of this.state.customRoles) {
+      const label =
+        activeRole && activeRole.id === role.id
+          ? activeRole.name
+          : role.name.trim() || "Untitled role";
+      addOption(role.id, label);
+    }
+    if (activeRole && !optionIds.has(activeRole.id)) {
+      addOption(activeRole.id, activeRole.name);
+    }
+
+    const targetId = activeRole ? activeRole.id : this.state.selectedRoleId;
+    this.roleSelectEl.value = optionIds.has(targetId) ? targetId : VAULT_ROLE_ID;
+    this.roleSelectEl.disabled = this.state.sessionActive;
+  }
+
+  refreshRoles(): void {
+    this.renderRoleSelect();
+  }
+
+  setSessionActive(active: boolean): void {
+    this.state.sessionActive = active;
+    if (!active) {
+      this.state.sessionRole = null;
+    }
+    this.renderRoleSelect();
   }
 
   private updateHeader(): void {
@@ -284,7 +367,7 @@ export class VoiceView extends ItemView {
     }
 
     this.state.transcripts.forEach((entry, idx) => {
-      const row = this.createTranscriptRow(entry.speaker, entry.text);
+      const row = this.createTranscriptRow(entry);
       if (
         idx === this.state.transcripts.length - 1 &&
         this.state.openTurnSpeaker === entry.speaker
@@ -296,14 +379,29 @@ export class VoiceView extends ItemView {
   }
 
   private createTranscriptRow(
-    speaker: "user" | "ai",
-    text: string,
+    entry: TranscriptEntry,
   ): { rowEl: HTMLElement; textEl: HTMLElement } {
     const container = this.transcriptListEl!;
     const rowEl = container.createEl("div");
-    const label = speaker === "user" ? "You: " : "AI: ";
+    const label = entry.speaker === "user" ? "You: " : "AI: ";
     rowEl.createEl("strong", { text: label });
-    const textEl = rowEl.createEl("span", { text });
+    const hidden =
+      entry.speaker === "ai" && this.state.hideAiSubtitles && !entry.revealed;
+    const textEl = rowEl.createEl("span", {
+      text: hidden ? "(subtitle hidden)" : entry.text,
+    });
+    if (hidden) {
+      textEl.style.color = "var(--text-muted)";
+      const showBtn = rowEl.createEl("button", { text: "Show" });
+      showBtn.style.marginLeft = "8px";
+      showBtn.addEventListener("click", () => {
+        entry.revealed = true;
+        this.state.aiTurnRevealed = true;
+        textEl.setText(entry.text);
+        textEl.style.color = "";
+        showBtn.remove();
+      });
+    }
     return { rowEl, textEl };
   }
 
@@ -332,7 +430,9 @@ export class VoiceView extends ItemView {
       const last = this.state.transcripts[this.state.transcripts.length - 1];
       last.text += chunk;
       if (this.activeTranscriptTextEl) {
-        this.activeTranscriptTextEl.setText(last.text);
+        if (!(speaker === "ai" && this.state.hideAiSubtitles && !last.revealed)) {
+          this.activeTranscriptTextEl.setText(last.text);
+        }
       } else {
         this.renderTranscripts();
       }
@@ -343,16 +443,22 @@ export class VoiceView extends ItemView {
       this.transcriptListEl.empty();
     }
 
-    this.state.transcripts.push({ speaker, text: chunk });
+    const entry: TranscriptEntry = {
+      speaker,
+      text: chunk,
+      ...(speaker === "ai" && this.state.aiTurnRevealed ? { revealed: true } : {}),
+    };
+    this.state.transcripts.push(entry);
     this.state.openTurnSpeaker = speaker;
     if (this.transcriptListEl) {
-      const row = this.createTranscriptRow(speaker, chunk);
+      const row = this.createTranscriptRow(entry);
       this.activeTranscriptTextEl = row.textEl;
     }
   }
 
   breakTranscriptTurn(): void {
     this.state.openTurnSpeaker = null;
+    this.state.aiTurnRevealed = false;
     this.activeTranscriptTextEl = null;
   }
 
@@ -366,9 +472,12 @@ export class VoiceView extends ItemView {
     this.renderProposal();
   }
 
-  resetForNewSession(mode: VoiceMode): void {
+  resetForNewSession(mode: VoiceMode, hideAiSubtitles = false): void {
     this.state.status = "Connecting...";
     this.state.mode = mode;
+    this.state.sessionActive = true;
+    this.state.hideAiSubtitles = hideAiSubtitles;
+    this.state.aiTurnRevealed = false;
     this.state.transcripts = [];
     this.state.openTurnSpeaker = null;
     this.state.sources = [];

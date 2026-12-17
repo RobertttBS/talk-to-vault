@@ -17,6 +17,15 @@ import type { EditProposalPreview, Host } from "./live/dispatch.ts";
 import { testConnection } from "./live/errors.ts";
 import { LiveSession } from "./live/gemini-live.ts";
 import type { VoiceMode } from "./live/prompt.ts";
+import {
+  MAX_PAUSE_SECONDS,
+  TEMPLATE_ROLES,
+  VAULT_ROLE_ID,
+  findRole,
+  normalizePauseSeconds,
+  sanitizeRoles,
+} from "./roles.ts";
+import type { Role } from "./roles.ts";
 import { guessNotePaths, listBackups, restoreBackup } from "./tools/backups.ts";
 import type { BackupEntry } from "./tools/backups.ts";
 import { EditSession } from "./tools/edit.ts";
@@ -35,12 +44,16 @@ interface ObsidianVoiceSettings {
   apiKeySecret: string;
   model: string;
   excludedFolders: string[];
+  roles: Role[];
+  selectedRoleId: string;
 }
 
 const DEFAULT_SETTINGS: ObsidianVoiceSettings = {
   apiKeySecret: "",
   model: "gemini-4-live",
   excludedFolders: [],
+  roles: [],
+  selectedRoleId: VAULT_ROLE_ID,
 };
 
 class ObsidianVaultIO implements VaultIO {
@@ -250,6 +263,7 @@ class ObsidianVoiceSettingTab extends PluginSettingTab {
   private readonly plugin: ObsidianVoicePlugin;
   private excludedEl: HTMLTextAreaElement | null = null;
   private excludedDirty = false;
+  private pauseInputs = new Map<string, { inputEl: HTMLInputElement; dirty: boolean }>();
 
   constructor(app: App, plugin: ObsidianVoicePlugin) {
     super(app, plugin);
@@ -258,9 +272,12 @@ class ObsidianVoiceSettingTab extends PluginSettingTab {
 
   display(): void {
     const { containerEl } = this;
+    void this.commitExcludedFolders(); // a re-render must not drop unsaved exclusions
+    void this.commitPendingPauseSeconds();
     containerEl.empty();
     this.excludedEl = null;
     this.excludedDirty = false;
+    this.pauseInputs.clear();
 
     new Setting(containerEl)
       .setName("Gemini API key")
@@ -325,11 +342,190 @@ class ObsidianVoiceSettingTab extends PluginSettingTab {
           void this.commitExcludedFolders();
         });
       });
+
+    this.renderRolesSection(containerEl);
+  }
+
+  private renderRolesSection(containerEl: HTMLElement): void {
+    new Setting(containerEl).setName("Roles").setHeading();
+
+    for (const tmpl of TEMPLATE_ROLES) {
+      new Setting(containerEl)
+        .setName(tmpl.name)
+        .setDesc("Built-in template (read-only).")
+        .addButton((button) =>
+          button.setButtonText("Copy as new role").onClick(async () => {
+            this.plugin.settings.roles.push({
+              id: crypto.randomUUID(),
+              name: `${tmpl.name} (copy)`,
+              rules: tmpl.rules,
+              showSubtitles: tmpl.showSubtitles,
+              pauseSeconds: tmpl.pauseSeconds,
+            });
+            await this.plugin.onRolesChanged();
+            this.display();
+          }),
+        );
+
+      const details = containerEl.createEl("details");
+      details.style.marginBottom = "12px";
+      details.createEl("summary", { text: "View template fields" });
+      const info = details.createEl("div");
+      info.style.padding = "8px 0";
+      info.createEl("div", { text: `Name: ${tmpl.name}` });
+      info.createEl("div", { text: `Show subtitles: ${tmpl.showSubtitles ? "On" : "Off"}` });
+      info.createEl("div", {
+        text: `Pause seconds: ${tmpl.pauseSeconds === null ? "Gemini default" : String(tmpl.pauseSeconds)}`,
+      });
+      info.createEl("div", { text: "Rules:" });
+      const pre = info.createEl("pre", { text: tmpl.rules });
+      pre.style.whiteSpace = "pre-wrap";
+      pre.style.padding = "8px";
+      pre.style.border = "1px solid var(--background-modifier-border)";
+      pre.style.borderRadius = "4px";
+    }
+
+    new Setting(containerEl)
+      .setName("Custom roles")
+      .setDesc("Create or edit custom roles. Changes do not affect a running session.")
+      .addButton((button) =>
+        button.setButtonText("New role").onClick(async () => {
+          this.plugin.settings.roles.push({
+            id: crypto.randomUUID(),
+            name: "",
+            rules: "",
+            showSubtitles: true,
+            pauseSeconds: null,
+          });
+          await this.plugin.onRolesChanged();
+          this.display();
+        }),
+      );
+
+    for (const role of this.plugin.settings.roles) {
+      const card = containerEl.createEl("div");
+      card.style.border = "1px solid var(--background-modifier-border)";
+      card.style.borderRadius = "6px";
+      card.style.padding = "12px";
+      card.style.marginBottom = "12px";
+
+      new Setting(card).setName("Name").addText((text) =>
+        text
+          .setPlaceholder("Untitled role")
+          .setValue(role.name)
+          .onChange(async (value) => {
+            role.name = value;
+            await this.plugin.onRolesChanged();
+          }),
+      );
+
+      new Setting(card).setName("Rules").addTextArea((area) => {
+        area
+          .setPlaceholder("Persona and conversation rules")
+          .setValue(role.rules)
+          .onChange(async (value) => {
+            role.rules = value;
+            await this.plugin.onRolesChanged();
+          });
+        area.inputEl.rows = 5;
+        area.inputEl.style.width = "100%";
+      });
+
+      new Setting(card).setName("Show subtitles").addToggle((toggle) =>
+        toggle.setValue(role.showSubtitles).onChange(async (value) => {
+          role.showSubtitles = value;
+          await this.plugin.onRolesChanged();
+        }),
+      );
+
+      new Setting(card)
+        .setName("Pause seconds")
+        .setDesc(`Silence before the AI responds (max ${MAX_PAUSE_SECONDS} seconds). Leave empty for Gemini default.`)
+        .addText((text) => {
+          text
+            .setPlaceholder("Gemini default")
+            .setValue(role.pauseSeconds === null ? "" : String(role.pauseSeconds))
+            .onChange(() => {
+              const entry = this.pauseInputs.get(role.id);
+              if (entry) entry.dirty = true;
+            });
+          const inputEl = text.inputEl;
+          this.pauseInputs.set(role.id, { inputEl, dirty: false });
+          inputEl.addEventListener("change", () => {
+            if (this.pauseInputs.get(role.id)?.inputEl !== inputEl) return;
+            void this.commitPauseSeconds(role.id);
+          });
+        });
+
+      new Setting(card).addButton((button) =>
+        button
+          .setButtonText("Delete")
+          .setWarning()
+          .onClick(async () => {
+            this.plugin.settings.roles = this.plugin.settings.roles.filter((r) => r.id !== role.id);
+            if (this.plugin.settings.selectedRoleId === role.id) {
+              this.plugin.settings.selectedRoleId = VAULT_ROLE_ID;
+            }
+            await this.plugin.onRolesChanged();
+            this.display();
+          }),
+      );
+    }
   }
 
   hide(): void {
     void this.commitExcludedFolders();
+    void this.commitPendingPauseSeconds();
     super.hide();
+  }
+
+  private applyPauseSecondsCommit(roleId: string): boolean {
+    const entry = this.pauseInputs.get(roleId);
+    if (!entry) return false;
+    entry.dirty = false;
+    const role = this.plugin.settings.roles.find((r) => r.id === roleId);
+    if (!role) return false;
+
+    const trimmed = entry.inputEl.value.trim();
+    if (trimmed === "") {
+      entry.inputEl.value = "";
+      if (role.pauseSeconds === null) return false;
+      role.pauseSeconds = null;
+      return true;
+    }
+
+    const normalized = normalizePauseSeconds(Number(trimmed));
+    if (normalized === null) {
+      new Notice(
+        `Pause seconds must be a positive number (max ${MAX_PAUSE_SECONDS}). Kept previous value.`,
+      );
+      entry.inputEl.value = role.pauseSeconds === null ? "" : String(role.pauseSeconds);
+      return false;
+    }
+
+    entry.inputEl.value = String(normalized);
+    if (role.pauseSeconds === normalized) return false;
+    role.pauseSeconds = normalized;
+    return true;
+  }
+
+  private async commitPauseSeconds(roleId: string): Promise<void> {
+    if (this.applyPauseSecondsCommit(roleId)) {
+      await this.plugin.onRolesChanged();
+    }
+  }
+
+  private async commitPendingPauseSeconds(): Promise<void> {
+    let changed = false;
+    for (const [roleId, entry] of this.pauseInputs) {
+      if (!entry.dirty) continue;
+      if (this.applyPauseSecondsCommit(roleId)) {
+        changed = true;
+      }
+    }
+    if (changed) {
+      await this.plugin.onRolesChanged();
+    }
   }
 
   private async commitExcludedFolders(): Promise<void> {
@@ -363,7 +559,11 @@ export default class ObsidianVoicePlugin extends Plugin {
   async onload(): Promise<void> {
     await this.loadSettings();
     this.mode = Platform.isMobile ? "B" : "A";
-    this.viewState = createInitialViewState(this.mode);
+    this.viewState = createInitialViewState(
+      this.mode,
+      this.settings.roles.map((r) => ({ ...r })),
+      this.settings.selectedRoleId,
+    );
     this.io = new ObsidianVaultIO(this.app);
 
     const pruneSession = new EditSession(
@@ -418,12 +618,21 @@ export default class ObsidianVoicePlugin extends Plugin {
 
   async loadSettings(): Promise<void> {
     const loaded = (await this.loadData()) as Partial<ObsidianVoiceSettings> | null;
+    const roles = sanitizeRoles(loaded?.roles);
+    const rawSelected =
+      typeof loaded?.selectedRoleId === "string" ? loaded.selectedRoleId : VAULT_ROLE_ID;
+    const selectedRoleId =
+      rawSelected === VAULT_ROLE_ID || findRole(rawSelected, roles) !== null
+        ? rawSelected
+        : VAULT_ROLE_ID;
     this.settings = {
       ...DEFAULT_SETTINGS,
       ...(loaded ?? {}),
       excludedFolders: Array.isArray(loaded?.excludedFolders)
         ? loaded.excludedFolders
         : [],
+      roles,
+      selectedRoleId,
     };
     // Move a plain-text key from earlier builds into secret storage.
     const legacy = (loaded as { apiKey?: string } | null)?.apiKey?.trim();
@@ -437,6 +646,15 @@ export default class ObsidianVoicePlugin extends Plugin {
 
   async saveSettings(): Promise<void> {
     await this.saveData(this.settings);
+  }
+
+  async onRolesChanged(): Promise<void> {
+    await this.saveSettings();
+    this.viewState.customRoles = this.settings.roles.map((r) => ({ ...r }));
+    this.viewState.selectedRoleId = this.settings.selectedRoleId;
+    for (const view of this.getOpenViews()) {
+      view.refreshRoles();
+    }
   }
 
   private getOpenViews(): VoiceView[] {
@@ -512,13 +730,18 @@ export default class ObsidianVoicePlugin extends Plugin {
       this.viewState.transcripts[this.viewState.transcripts.length - 1].text +=
         text;
     } else {
-      this.viewState.transcripts.push({ speaker, text });
+      this.viewState.transcripts.push({
+        speaker,
+        text,
+        ...(speaker === "ai" && this.viewState.aiTurnRevealed ? { revealed: true } : {}),
+      });
       this.viewState.openTurnSpeaker = speaker;
     }
   }
 
   private breakTranscriptTurn(): void {
     this.viewState.openTurnSpeaker = null;
+    this.viewState.aiTurnRevealed = false;
     for (const view of this.getOpenViews()) {
       view.breakTranscriptTurn();
     }
@@ -542,7 +765,37 @@ export default class ObsidianVoicePlugin extends Plugin {
     confirmEdit: (proposalId) => void this.confirmEditFromPanel(proposalId),
     cancelEdit: (proposalId) => this.cancelEditFromPanel(proposalId),
     toggleMode: () => this.toggleModeFromPanel(),
+    selectRole: (roleId) => void this.selectRoleFromPanel(roleId),
   };
+
+  private setSessionActive(active: boolean): void {
+    this.viewState.sessionActive = active;
+    if (!active) {
+      this.viewState.sessionRole = null;
+    }
+    for (const view of this.getOpenViews()) {
+      view.setSessionActive(active);
+    }
+  }
+
+  private async selectRoleFromPanel(roleId: string): Promise<void> {
+    if (this.session) {
+      for (const view of this.getOpenViews()) {
+        view.refreshRoles();
+      }
+      return;
+    }
+    const validId =
+      roleId === VAULT_ROLE_ID || findRole(roleId, this.settings.roles) !== null
+        ? roleId
+        : VAULT_ROLE_ID;
+    this.settings.selectedRoleId = validId;
+    this.viewState.selectedRoleId = validId;
+    for (const view of this.getOpenViews()) {
+      view.refreshRoles();
+    }
+    await this.saveSettings();
+  }
 
   private async confirmEditFromPanel(proposalId: string): Promise<void> {
     const dispatcher = this.dispatcher;
@@ -672,8 +925,18 @@ export default class ObsidianVoicePlugin extends Plugin {
       return;
     }
 
+    const matchedRole = findRole(this.settings.selectedRoleId, this.settings.roles);
+    const sessionRole: Role | null = matchedRole ? { ...matchedRole } : null;
+    const hideAiSubtitles = sessionRole ? !sessionRole.showSubtitles : false;
+
     this.viewState.status = "Connecting...";
     this.viewState.mode = this.mode;
+    this.viewState.sessionActive = true;
+    this.viewState.sessionRole = sessionRole
+      ? { id: sessionRole.id, name: sessionRole.name.trim() || "Untitled role" }
+      : { id: VAULT_ROLE_ID, name: "Vault assistant" };
+    this.viewState.hideAiSubtitles = hideAiSubtitles;
+    this.viewState.aiTurnRevealed = false;
     this.viewState.transcripts = [];
     this.viewState.openTurnSpeaker = null;
     this.viewState.sources = [];
@@ -716,6 +979,7 @@ export default class ObsidianVoicePlugin extends Plugin {
       model: this.settings.model,
       initialMode: this.mode,
       getMode: () => this.mode,
+      role: sessionRole,
       dispatcher,
       onStatus: (status) => {
         if (this.session !== sessionRef) return;
@@ -745,6 +1009,7 @@ export default class ObsidianVoicePlugin extends Plugin {
         if (this.session !== sessionRef) return;
         this.session = null;
         this.dispatcher = null;
+        this.setSessionActive(false);
         this.setStatus(reason);
         this.updateStatusBar();
         new Notice(reason);
@@ -753,12 +1018,13 @@ export default class ObsidianVoicePlugin extends Plugin {
 
     sessionRef = session;
     this.session = session;
+    this.setSessionActive(true);
     this.updateStatusBar();
 
     await this.ensureViewOpen();
     if (this.session !== sessionRef) return;
     for (const view of this.getOpenViews()) {
-      view.resetForNewSession(this.mode);
+      view.resetForNewSession(this.mode, hideAiSubtitles);
     }
 
     await session.start();
@@ -770,6 +1036,7 @@ export default class ObsidianVoicePlugin extends Plugin {
     this.session = null;
     this.dispatcher = null;
     active.stop(reason);
+    this.setSessionActive(false);
     this.setStatus(reason);
     this.updateStatusBar();
     if (notify) {

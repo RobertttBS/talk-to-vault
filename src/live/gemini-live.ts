@@ -4,6 +4,8 @@ import type { ToolDispatcher } from "./dispatch.ts";
 import { describeClose, describeMicError } from "./errors.ts";
 import { buildSystemPrompt } from "./prompt.ts";
 import type { VoiceMode } from "./prompt.ts";
+import { normalizePauseSeconds } from "../roles.ts";
+import type { Role } from "../roles.ts";
 
 const WS_BASE_URL =
   "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
@@ -16,6 +18,8 @@ const WS_OPEN = 1;
 const SILENCE_END_MS = 10_000;
 const SILENCE_SYSTEM_MESSAGE =
   "(System message: the user has been silent for 2 minutes. Only ask the user, in their language, whether they want to end the session.)";
+const SILENCE_SYSTEM_MESSAGE_ROLE =
+  "(System message: the user has been silent for 2 minutes. Only ask the user, in the language you are currently speaking, whether they want to end the session.)";
 
 /** The parts of VoiceAudio that LiveSession uses; tests pass a fake. */
 export interface SessionAudio {
@@ -61,6 +65,7 @@ export interface LiveSessionOptions {
   model: string;
   initialMode: VoiceMode;
   getMode?: () => VoiceMode;
+  role?: Role | null;
   dispatcher: ToolDispatcher;
   onStatus: (status: string) => void;
   onTranscript: (speaker: "user" | "ai", text: string) => void;
@@ -181,26 +186,40 @@ export class LiveSession {
         ws.close();
         return;
       }
-      const setupPayload = {
-        setup: {
-          model: normalizeModelName(this.options.model),
-          generationConfig: {
-            responseModalities: ["AUDIO"],
-          },
-          systemInstruction: {
-            parts: [{ text: buildSystemPrompt(this.options.getMode?.() ?? this.options.initialMode) }],
-          },
-          tools: [{ functionDeclarations: TOOL_DECLARATIONS }],
-          inputAudioTranscription: {},
-          outputAudioTranscription: {},
-          contextWindowCompression: {
-            slidingWindow: {},
-          },
-          // An empty object asks the server for resumption handles; a handle resumes the session.
-          sessionResumption: this.resumeHandle ? { handle: this.resumeHandle } : {},
+      const setup: Record<string, unknown> = {
+        model: normalizeModelName(this.options.model),
+        generationConfig: {
+          responseModalities: ["AUDIO"],
         },
+        systemInstruction: {
+          parts: [
+            {
+              text: buildSystemPrompt(
+                this.options.getMode?.() ?? this.options.initialMode,
+                undefined,
+                this.options.role,
+              ),
+            },
+          ],
+        },
+        tools: [{ functionDeclarations: TOOL_DECLARATIONS }],
+        inputAudioTranscription: {},
+        outputAudioTranscription: {},
+        contextWindowCompression: {
+          slidingWindow: {},
+        },
+        // An empty object asks the server for resumption handles; a handle resumes the session.
+        sessionResumption: this.resumeHandle ? { handle: this.resumeHandle } : {},
       };
-      ws.send(JSON.stringify(setupPayload));
+      const pauseSeconds = normalizePauseSeconds(this.options.role?.pauseSeconds);
+      if (pauseSeconds !== null) {
+        setup.realtimeInputConfig = {
+          automaticActivityDetection: {
+            silenceDurationMs: Math.round(pauseSeconds * 1000),
+          },
+        };
+      }
+      ws.send(JSON.stringify({ setup }));
     };
 
     ws.onmessage = (ev: MessageEvent) => {
@@ -413,7 +432,7 @@ export class LiveSession {
       name: string;
       response: { result: object; replyLanguage?: string };
     }> = [];
-    const lang = this.options.dispatcher.replyLanguage;
+    const lang = this.options.role ? null : this.options.dispatcher.replyLanguage;
     const replyLanguage = lang
       ? `The user is speaking ${lang}. Reply in ${lang}, whatever language this result is in.`
       : undefined;
@@ -437,7 +456,7 @@ export class LiveSession {
       functionResponses.push({
         id: fc.id,
         name: fc.name,
-        response: { result, replyLanguage },
+        response: replyLanguage ? { result, replyLanguage } : { result },
       });
     }
 
@@ -465,7 +484,7 @@ export class LiveSession {
       this.awaitingSilenceReply = true;
       this.sendJson({
         realtimeInput: {
-          text: SILENCE_SYSTEM_MESSAGE,
+          text: this.options.role ? SILENCE_SYSTEM_MESSAGE_ROLE : SILENCE_SYSTEM_MESSAGE,
         },
       });
     }, SILENCE_PROMPT_MS);
