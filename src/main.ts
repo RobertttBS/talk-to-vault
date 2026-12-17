@@ -9,6 +9,7 @@ import {
   SecretComponent,
   Setting,
   TFile,
+  TFolder,
   getAllTags,
   parseFrontMatterAliases,
 } from "obsidian";
@@ -113,6 +114,82 @@ class ObsidianVaultIO implements VaultIO {
     await this.app.vault.adapter.write(norm, data);
   }
 
+  async create(path: string, data: string): Promise<void> {
+    const norm = normalizePath(path);
+    await this.ensureParentFolder(norm);
+    await this.app.vault.create(norm, data);
+  }
+
+  async rename(from: string, to: string): Promise<{ awaitingUser?: boolean }> {
+    const normFrom = normalizePath(from);
+    const normTo = normalizePath(to);
+    const abstract = this.app.vault.getAbstractFileByPath(normFrom);
+    if (!(abstract instanceof TFile)) {
+      throw new Error(`Note not found: ${normFrom}`);
+    }
+    const renamePromise = this.app.fileManager.renameFile(abstract, normTo);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), 1500);
+    });
+    try {
+      const winner = await Promise.race([
+        renamePromise.then(() => "done" as const),
+        timeoutPromise,
+      ]);
+      if (winner === "timeout" && abstract.path === normTo) {
+        void renamePromise.catch((err) => {
+          console.error("[talk-to-vault] renameFile failed:", err);
+        });
+        return { awaitingUser: true };
+      }
+      if (winner === "timeout") {
+        await renamePromise;
+      }
+      return {};
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async resolveFolderCase(path: string): Promise<string> {
+    const norm = normalizePath(path);
+    const parts = norm.split("/");
+    if (parts.length <= 1) return norm;
+    const filename = parts.pop()!;
+    const resolved: string[] = [];
+    let folder: TFolder | null = this.app.vault.getRoot();
+    for (const seg of parts) {
+      if (!folder) {
+        resolved.push(seg);
+        continue;
+      }
+      const segFolded = seg.normalize("NFC").toLowerCase();
+      const folders: TFolder[] = folder.children.filter((c): c is TFolder => c instanceof TFolder);
+      const match: TFolder | undefined =
+        folders.find((c) => c.name === seg) ??
+        folders.find((c) => c.name.normalize("NFC").toLowerCase() === segFolded);
+      if (match) {
+        resolved.push(match.name);
+        folder = match;
+      } else {
+        resolved.push(seg);
+        folder = null;
+      }
+    }
+    resolved.push(filename);
+    return resolved.join("/");
+  }
+
+  async trash(path: string): Promise<void> {
+    const norm = normalizePath(path);
+    const abstract = this.app.vault.getAbstractFileByPath(norm);
+    if (!(abstract instanceof TFile)) {
+      throw new Error(`Note not found: ${norm}`);
+    }
+    await this.app.fileManager.trashFile(abstract);
+  }
+
   async exists(path: string): Promise<boolean> {
     return await this.app.vault.adapter.exists(normalizePath(path));
   }
@@ -130,6 +207,18 @@ class ObsidianVaultIO implements VaultIO {
     const norm = normalizePath(path);
     if (await this.app.vault.adapter.exists(norm)) {
       await this.app.vault.adapter.remove(norm);
+    }
+  }
+
+  private async ensureParentFolder(normFilePath: string): Promise<void> {
+    const parts = normFilePath.split("/");
+    parts.pop();
+    let prefix = "";
+    for (const part of parts) {
+      prefix = prefix ? `${prefix}/${part}` : part;
+      if (!this.app.vault.getAbstractFileByPath(prefix) && !(await this.app.vault.adapter.exists(prefix))) {
+        await this.app.vault.createFolder(prefix);
+      }
     }
   }
 
@@ -678,6 +767,22 @@ export default class ObsidianVoicePlugin extends Plugin {
       }),
     );
 
+    this.registerEvent(
+      this.app.vault.on("rename", (file, oldPath) => {
+        if (this.lastOpenedNotePath === oldPath) {
+          this.lastOpenedNotePath = file.path;
+        }
+      }),
+    );
+
+    this.registerEvent(
+      this.app.vault.on("delete", (file) => {
+        if (this.lastOpenedNotePath === file.path) {
+          this.lastOpenedNotePath = null;
+        }
+      }),
+    );
+
     this.registerDomEvent(document, "visibilitychange", () => {
       if (document.hidden) {
         this.backgroundedSession = this.session;
@@ -910,7 +1015,7 @@ export default class ObsidianVoicePlugin extends Plugin {
     const dispatcher = this.dispatcher;
     const session = this.session;
     if (!dispatcher || !session) {
-      new Notice("The voice session has ended, so this edit can no longer be saved.");
+      new Notice("The voice session has ended, so this change can no longer be applied.");
       this.showProposal(null);
       return;
     }
@@ -918,11 +1023,17 @@ export default class ObsidianVoicePlugin extends Plugin {
       ok?: boolean;
       error?: string;
       path?: string;
+      newPath?: string;
+      notice?: string;
     };
     if (result.ok) {
-      new Notice(`Saved the edit to ${result.path ?? "the note"}.`);
+      const target = result.newPath
+        ? `${result.path ?? "the note"} → ${result.newPath}`
+        : (result.path ?? "the note");
+      const noticeSuffix = result.notice ? ` ${result.notice}` : "";
+      new Notice(`Applied changes for ${target}.${noticeSuffix}`);
       session.sendSystemText(
-        `(System message: the user pressed Confirm in the panel and the edit to ${result.path ?? "the note"} was saved. Tell them briefly that it is saved. Do not call apply_edit for it.)`,
+        `(System message: the user pressed Confirm in the panel and the change for ${target} was applied. Tell them briefly that it is done. Do not call apply_edit for it.${noticeSuffix})`,
       );
       return;
     }
@@ -930,9 +1041,9 @@ export default class ObsidianVoicePlugin extends Plugin {
       return;
     }
     const reason = result.error ?? "unknown";
-    new Notice(`The edit was not saved (${reason}).`);
+    new Notice(`The change was not applied (${reason}).`);
     session.sendSystemText(
-      `(System message: the user pressed Confirm in the panel, but saving failed with "${reason}" and the proposal was withdrawn. Tell them briefly.)`,
+      `(System message: the user pressed Confirm in the panel, but applying failed with "${reason}" and the proposal was withdrawn. Tell them briefly.)`,
     );
   }
 
@@ -943,7 +1054,7 @@ export default class ObsidianVoicePlugin extends Plugin {
       return;
     }
     this.session?.sendSystemText(
-      "(System message: the user pressed Cancel in the panel. The edit proposal is withdrawn and was not saved. Acknowledge briefly and do not apply it.)",
+      "(System message: the user pressed Cancel in the panel. The proposal is withdrawn and was not applied. Acknowledge briefly and do not apply it.)",
     );
   }
 

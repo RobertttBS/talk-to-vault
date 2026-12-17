@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { normalizePath } from "../src/tools/vault.ts";
 import type { VaultIO } from "../src/tools/vault.ts";
 
 export class NodeVaultIO implements VaultIO {
@@ -50,6 +51,59 @@ export class NodeVaultIO implements VaultIO {
     const abs = this.resolveSafe(relPath);
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     fs.writeFileSync(abs, data, "utf8");
+  }
+
+  async create(relPath: string, data: string): Promise<void> {
+    const abs = this.resolveSafe(relPath);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, data, { encoding: "utf8", flag: "wx" });
+  }
+
+  async rename(fromRelPath: string, toRelPath: string): Promise<{ awaitingUser?: boolean }> {
+    const fromAbs = this.resolveSafe(fromRelPath);
+    const toAbs = this.resolveSafe(toRelPath);
+    fs.mkdirSync(path.dirname(toAbs), { recursive: true });
+    fs.renameSync(fromAbs, toAbs);
+    return {};
+  }
+
+  async resolveFolderCase(relPath: string): Promise<string> {
+    const norm = normalizePath(relPath);
+    const parts = norm.split("/");
+    if (parts.length <= 1) return norm;
+    const filename = parts.pop()!;
+    const resolved: string[] = [];
+    let curDir: string | null = this.rootDir;
+    for (const seg of parts) {
+      if (!curDir) {
+        resolved.push(seg);
+        continue;
+      }
+      const dirNames = fs
+        .readdirSync(curDir, { withFileTypes: true })
+        .filter((e) => e.isDirectory() && e.name !== ".obsidian")
+        .map((e) => e.name);
+      const segFolded = seg.normalize("NFC").toLowerCase();
+      const match =
+        dirNames.find((n) => n === seg) ??
+        dirNames.find((n) => n.normalize("NFC").toLowerCase() === segFolded);
+      if (match) {
+        resolved.push(match);
+        curDir = path.join(curDir, match);
+      } else {
+        resolved.push(seg);
+        curDir = null;
+      }
+    }
+    resolved.push(filename);
+    return resolved.join("/");
+  }
+
+  async trash(relPath: string): Promise<void> {
+    const abs = this.resolveSafe(relPath);
+    if (fs.existsSync(abs)) {
+      fs.unlinkSync(abs);
+    }
   }
 
   async exists(relPath: string): Promise<boolean> {

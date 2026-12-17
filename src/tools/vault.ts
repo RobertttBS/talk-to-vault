@@ -2,6 +2,10 @@ export interface VaultIO {
   listMarkdown(): Promise<{ path: string; mtime: number }[]>; // vault-relative, '/'-separated, excludes .obsidian/
   read(path: string): Promise<string>;
   write(path: string, data: string): Promise<void>;
+  create(path: string, data: string): Promise<void>;
+  rename(from: string, to: string): Promise<{ awaitingUser?: boolean }>;
+  resolveFolderCase(path: string): Promise<string>;
+  trash(path: string): Promise<void>;
   exists(path: string): Promise<boolean>;
   listDir(dir: string): Promise<string[]>; // for the backup folder
   remove(path: string): Promise<void>; // for deleting expired backups
@@ -62,7 +66,7 @@ export function basenameNoExt(p: string): string {
 // Compare folder paths case-insensitively: on macOS and Windows "private" and "Private" are the
 // same folder, and a setting typed in the wrong case must not leak the notes it was meant to hide.
 function foldPath(p: string): string {
-  return normalizePath(p).normalize("NFC").toLowerCase();
+  return normalizePath(p.replace(/[\u00a0\u202f]/g, " ")).normalize("NFC").toLowerCase();
 }
 
 export function isExcluded(path: string, excludedFolders: readonly string[]): boolean {

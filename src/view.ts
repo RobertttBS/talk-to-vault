@@ -436,24 +436,40 @@ export class VoiceView extends ItemView {
 
     const headerEl = this.proposalEl.createEl("div", { cls: "ttv-proposal-header" });
     headerEl.createEl("div", { text: proposal.name, cls: "ttv-proposal-name" });
-    headerEl.createEl("div", { text: proposal.path, cls: "ttv-proposal-path" });
-
-    const { change } = proposal;
-    this.proposalEl.createEl("div", {
-      cls: change.largeDeletion
-        ? "ttv-proposal-summary ttv-proposal-warning"
-        : "ttv-proposal-summary",
-      text: change.largeDeletion
-        ? `Warning: this edit deletes ${change.removedLines} of ${change.oldLines} lines. Check it before you confirm.`
-        : `Removes ${change.removedLines} of ${change.oldLines} lines, adds ${change.addedLines}.`,
+    headerEl.createEl("div", {
+      text: proposal.kind === "rename" ? `${proposal.path} → ${proposal.newPath}` : proposal.path,
+      cls: "ttv-proposal-path",
     });
 
-    const diffWrap = this.proposalEl.createEl("div", { cls: "ttv-proposal-diff" });
-    renderDiff(diffWrap, proposal.oldContent, proposal.newContent);
+    if (proposal.kind === "edit") {
+      const { change } = proposal;
+      this.proposalEl.createEl("div", {
+        cls: change.largeDeletion
+          ? "ttv-proposal-summary ttv-proposal-warning"
+          : "ttv-proposal-summary",
+        text: change.largeDeletion
+          ? `Warning: this edit deletes ${change.removedLines} of ${change.oldLines} lines. Check it before you confirm.`
+          : `Removes ${change.removedLines} of ${change.oldLines} lines, adds ${change.addedLines}.`,
+      });
 
-    const full = this.proposalEl.createEl("details", { cls: "ttv-proposal-details" });
-    full.createEl("summary", { text: "Show the whole new note" });
-    full.createEl("pre", { text: proposal.newContent, cls: "ttv-proposal-full" });
+      const diffWrap = this.proposalEl.createEl("div", { cls: "ttv-proposal-diff" });
+      renderDiff(diffWrap, proposal.oldContent, proposal.newContent);
+
+      const full = this.proposalEl.createEl("details", { cls: "ttv-proposal-details" });
+      full.createEl("summary", { text: "Show the whole new note" });
+      full.createEl("pre", { text: proposal.newContent, cls: "ttv-proposal-full" });
+    } else if (proposal.kind === "create") {
+      this.proposalEl.createEl("div", {
+        cls: "ttv-proposal-summary",
+        text: "New note",
+      });
+      this.proposalEl.createEl("pre", { text: proposal.content, cls: "ttv-proposal-full" });
+    } else {
+      this.proposalEl.createEl("div", {
+        cls: "ttv-proposal-summary",
+        text: "Rename note",
+      });
+    }
 
     const actionsEl = this.proposalEl.createEl("div", { cls: "ttv-proposal-actions" });
     const cancelButton = actionsEl.createEl("button", {
@@ -461,8 +477,14 @@ export class VoiceView extends ItemView {
       cls: "ttv-btn-cancel",
       attr: { type: "button" },
     });
+    const confirmLabel =
+      proposal.kind === "create"
+        ? "Confirm and create"
+        : proposal.kind === "rename"
+          ? "Confirm and rename"
+          : "Confirm and save";
     const confirmButton = actionsEl.createEl("button", {
-      text: "Confirm and save",
+      text: confirmLabel,
       cls: "ttv-btn-confirm",
       attr: { type: "button" },
     });

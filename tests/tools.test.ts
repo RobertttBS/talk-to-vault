@@ -134,6 +134,7 @@ test("2. EditSession: propose, confirmation gate, backup, undo, single-use, conf
   assert.equal(fs.readFileSync(targetAbs, "utf8"), "# 會議紀錄\n\n- 重點 1\n");
 
   // Backup file exists and matches original bytes
+  assert.ok(apply1.backupPath);
   const backupAbs = path.join(vaultDir, apply1.backupPath);
   assert.equal(fs.existsSync(backupAbs), true);
   assert.deepEqual(fs.readFileSync(backupAbs), originalBytes);
@@ -418,10 +419,37 @@ test("8. search splits queries into words and ignores separators (AC-S1-1 OP, En
 });
 
 test("9. isConfirmUtterance accepts short confirmations and rejects negations and longer sentences", () => {
-  for (const ok of ["確認", "确认。", "好，確認", "Confirm.", "Yes, Confirm please", "OK confirm", "確認寫入", "confirm it"]) {
+  for (const ok of [
+    "確認",
+    "确认。",
+    "好，確認",
+    "Confirm.",
+    "Yes, Confirm please",
+    "OK confirm",
+    "確認寫入",
+    "confirm it",
+    "確認建立",
+    "確認改名",
+    "confirm create",
+    "confirm rename",
+    "确认创建",
+    "確認重新命名",
+    "確認重命名",
+  ]) {
     assert.equal(isConfirmUtterance(ok), true, ok);
   }
-  for (const bad of ["不要確認", "別確認", "我想確認一下", "don't confirm", "not confirm", "請說確認", "say confirm", "confirmation needed", ""]) {
+  for (const bad of [
+    "不要確認",
+    "不要確認建立",
+    "別確認",
+    "我想確認一下",
+    "don't confirm",
+    "not confirm",
+    "請說確認",
+    "say confirm",
+    "confirmation needed",
+    "",
+  ]) {
     assert.equal(isConfirmUtterance(bad), false, bad);
   }
 });
@@ -433,6 +461,10 @@ test("10. Excluded folders match regardless of case", async (t) => {
   assert.equal(isExcluded("Private/薪資與獎金.md", ["private"]), true);
   assert.equal(isExcluded("private/x.md", ["Private"]), true);
   assert.equal(isExcluded("PrivateNotes/x.md", ["private"]), false);
+  assert.equal(isExcluded("My\u00a0Private/x.md", ["My Private"]), true);
+  assert.equal(isExcluded("My\u202fPrivate/x.md", ["My Private"]), true);
+  assert.equal(isExcluded("My Private/x.md", ["My\u00a0Private"]), true);
+  assert.equal(isExcluded("My Private/x.md", ["My\u202fPrivate"]), true);
 
   for (const setting of [["private"], ["PRIVATE/"]]) {
     const label = setting[0];
@@ -738,4 +770,244 @@ test("18. search_content counts adjacent matches without consuming boundary char
   await io.write("Notes/coop.md", "cooperative");
   const opRes = await search_content(io, EXCLUDED, { keywords: ["op"] });
   assert.equal(opRes.results.some((r) => r.path === "Notes/coop.md"), false);
+});
+
+test("19. propose_create validates paths, enforces confirmation, never overwrites, and supports undo create", async (t) => {
+  const { io, vaultDir, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  let excluded = [...EXCLUDED];
+  const session = new EditSession(io, () => excluded, BACKUP_DIR);
+
+  // Invalid paths (empty, leading dot segments incl. .., illegal characters, backslash)
+  for (const bad of [
+    "",
+    "   ",
+    "/",
+    "../escape",
+    "Notes/../escape",
+    "./relative",
+    ".obsidian/secret",
+    "Notes/.hidden/note",
+    "Notes/.md",
+    "Notes\\back",
+    "Notes/a:b",
+    "Notes/a*b",
+    "Notes/a?b",
+    'Notes/a"b',
+    "Notes/a<b",
+    "Notes/a>b",
+    "Notes/a|b",
+    "Notes/a#b",
+    "Notes/a^b",
+    "Notes/a[b",
+    "Notes/a]b",
+    "Private./x",
+    "Notes /x",
+    "Notes/ x",
+    "Notes\u00a0/x",
+  ]) {
+    assert.deepEqual(
+      await session.propose_create({ path: bad, content: "x" }),
+      { error: "invalid_path" },
+      bad,
+    );
+  }
+
+  // Excluded folder (including NBSP / U+202F space folding)
+  assert.deepEqual(
+    await session.propose_create({ path: "Private/new-secret", content: "x" }),
+    { error: "excluded" },
+  );
+  const nbspSession = new EditSession(io, ["My Private"], BACKUP_DIR);
+  assert.deepEqual(
+    await nbspSession.propose_create({ path: "My\u00a0Private/x", content: "x" }),
+    { error: "excluded" },
+  );
+  assert.deepEqual(
+    await nbspSession.propose_create({ path: "My\u202fPrivate/x", content: "x" }),
+    { error: "excluded" },
+  );
+
+  // Existing note
+  assert.deepEqual(
+    await session.propose_create({ path: "Notes/咖啡沖煮參數", content: "overwrite" }),
+    { error: "already_exists" },
+  );
+
+  // Unconfirmed create does not write
+  const newRel = "NewFolder/Brand New Note.md";
+  const newAbs = path.join(vaultDir, newRel);
+  const prop = await session.propose_create({ path: "NewFolder/Brand New Note", content: "# Hello\n" });
+  assert.ok("proposalId" in prop);
+  assert.equal(prop.kind, "create");
+  assert.equal(prop.path, newRel);
+  assert.equal(fs.existsSync(newAbs), false);
+  assert.deepEqual(await session.apply_edit({ proposalId: prop.proposalId }), { error: "not_confirmed" });
+  assert.equal(fs.existsSync(newAbs), false);
+
+  // Confirm and apply creates file
+  session.onUserTranscript("confirm");
+  const applied = await session.apply_edit({ proposalId: prop.proposalId });
+  assert.deepEqual(applied, { ok: true, path: newRel });
+  assert.equal(fs.readFileSync(newAbs, "utf8"), "# Hello\n");
+
+  // Re-check excluded and already_exists at apply time
+  const propRaceExist = await session.propose_create({ path: "Notes/RaceNote", content: "first" });
+  assert.ok("proposalId" in propRaceExist);
+  fs.writeFileSync(path.join(vaultDir, "Notes/RaceNote.md"), "external");
+  session.onUserTranscript("確認");
+  assert.deepEqual(await session.apply_edit({ proposalId: propRaceExist.proposalId }), {
+    error: "already_exists",
+  });
+  assert.equal(fs.readFileSync(path.join(vaultDir, "Notes/RaceNote.md"), "utf8"), "external");
+
+  const propRaceExcl = await session.propose_create({ path: "TempExcl/Note", content: "secret" });
+  assert.ok("proposalId" in propRaceExcl);
+  session.onUserTranscript("確認");
+  excluded = ["Private", "TempExcl"];
+  assert.deepEqual(await session.apply_edit({ proposalId: propRaceExcl.proposalId }), {
+    error: "excluded",
+  });
+  assert.equal(fs.existsSync(path.join(vaultDir, "TempExcl/Note.md")), false);
+  excluded = [...EXCLUDED];
+
+  // Undo create refuses if content changed externally, then trashes once reverted
+  fs.writeFileSync(newAbs, "# Modified externally\n");
+  assert.deepEqual(await session.undo_last_edit(), { error: "content_changed" });
+  assert.equal(fs.existsSync(newAbs), true);
+
+  fs.writeFileSync(newAbs, "# Hello\n");
+  assert.deepEqual(await session.undo_last_edit(), { ok: true, path: newRel });
+  assert.equal(fs.existsSync(newAbs), false);
+  assert.deepEqual(await session.undo_last_edit(), { error: "nothing_to_undo" });
+});
+
+test("20. propose_rename validates newName, handles already_exists vs case-only, enforces confirmation, and supports undo rename", async (t) => {
+  const { io, vaultDir, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  const session = new EditSession(io, EXCLUDED, BACKUP_DIR);
+  const srcRel = "Notes/咖啡沖煮參數.md";
+  const srcAbs = path.join(vaultDir, srcRel);
+  const content = fs.readFileSync(srcAbs, "utf8");
+
+  // Invalid newName
+  for (const bad of ["", "   ", "\u00a0", "\u202f", "sub/name", ".hidden", ".md", "a\\b", "a:b", "a[b]"]) {
+    assert.deepEqual(
+      await session.propose_rename({ path: srcRel, newName: bad }),
+      { error: "invalid_path" },
+      bad,
+    );
+  }
+
+  // Excluded & not_found & ambiguous
+  assert.deepEqual(
+    await session.propose_rename({ path: "Private/薪資與獎金.md", newName: "Renamed" }),
+    { error: "excluded" },
+  );
+  assert.deepEqual(
+    await session.propose_rename({ path: "Notes/MissingNote", newName: "Renamed" }),
+    { error: "not_found" },
+  );
+
+  // already_exists (different note or identical name)
+  assert.deepEqual(
+    await session.propose_rename({ path: srcRel, newName: "Git 常用指令" }),
+    { error: "already_exists" },
+  );
+  assert.deepEqual(
+    await session.propose_rename({ path: srcRel, newName: "咖啡沖煮參數.md" }),
+    { error: "already_exists" },
+  );
+
+  // Unconfirmed rename does not rename
+  const dstRel = "Notes/手沖咖啡參數.md";
+  const dstAbs = path.join(vaultDir, dstRel);
+  const prop = await session.propose_rename({ path: "咖啡沖煮參數", newName: "手沖咖啡參數" });
+  assert.ok("proposalId" in prop);
+  assert.equal(prop.kind, "rename");
+  assert.equal(prop.path, srcRel);
+  assert.equal(prop.newPath, dstRel);
+  assert.deepEqual(await session.apply_edit({ proposalId: prop.proposalId }), { error: "not_confirmed" });
+  assert.equal(fs.existsSync(srcAbs), true);
+  assert.equal(fs.existsSync(dstAbs), false);
+
+  // Confirm and apply renames in same folder
+  session.onUserTranscript("確認");
+  const applied = await session.apply_edit({ proposalId: prop.proposalId });
+  assert.deepEqual(applied, { ok: true, path: srcRel, newPath: dstRel });
+  assert.equal(fs.existsSync(dstAbs), true);
+  assert.equal(fs.readFileSync(dstAbs, "utf8"), content);
+  assert.equal(fs.readdirSync(path.join(vaultDir, "Notes")).includes("咖啡沖煮參數.md"), false);
+
+  // Undo rename blocked if old path is occupied, succeeds once freed
+  fs.writeFileSync(srcAbs, "occupied");
+  assert.deepEqual(await session.undo_last_edit(), { error: "already_exists" });
+  fs.unlinkSync(srcAbs);
+  assert.deepEqual(await session.undo_last_edit(), { ok: true, path: srcRel });
+  assert.equal(fs.readdirSync(path.join(vaultDir, "Notes")).includes("咖啡沖煮參數.md"), true);
+  assert.equal(fs.readdirSync(path.join(vaultDir, "Notes")).includes("手沖咖啡參數.md"), false);
+
+  // Case-only rename is allowed and can be undone
+  await io.write("Notes/case-note.md", "case test\n");
+  const caseProp = await session.propose_rename({ path: "Notes/case-note.md", newName: "Case-Note.md" });
+  assert.ok("proposalId" in caseProp);
+  assert.equal(caseProp.newPath, "Notes/Case-Note.md");
+  session.onUserTranscript("confirm");
+  const caseApplied = await session.apply_edit({ proposalId: caseProp.proposalId });
+  assert.deepEqual(caseApplied, { ok: true, path: "Notes/case-note.md", newPath: "Notes/Case-Note.md" });
+  assert.equal(fs.readdirSync(path.join(vaultDir, "Notes")).includes("Case-Note.md"), true);
+
+  assert.deepEqual(await session.undo_last_edit(), { ok: true, path: "Notes/case-note.md" });
+  assert.equal(fs.readdirSync(path.join(vaultDir, "Notes")).includes("case-note.md"), true);
+});
+
+test("21. propose_create resolves existing parent folder case", async (t) => {
+  const { io, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  const session = new EditSession(io, EXCLUDED, BACKUP_DIR);
+  const prop = await session.propose_create({ path: "notes/Folder Case Note", content: "# Case\n" });
+  assert.ok("proposalId" in prop);
+  assert.equal(prop.path.startsWith("Notes/"), true);
+  assert.equal(prop.path, "Notes/Folder Case Note.md");
+
+  const nested = await session.propose_create({ path: "notes/NewSub/Nested", content: "# Nested\n" });
+  assert.ok("proposalId" in nested);
+  assert.equal(nested.path, "Notes/NewSub/Nested.md");
+});
+
+test("22. rename awaitingUser includes notice on apply_edit and undo_last_edit", async (t) => {
+  const { io, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  const awaitingIo = Object.assign(Object.create(io), {
+    rename: async (from: string, to: string) => {
+      await io.rename(from, to);
+      return { awaitingUser: true };
+    },
+  });
+
+  const session = new EditSession(awaitingIo, EXCLUDED, BACKUP_DIR);
+  const prop = await session.propose_rename({ path: "Notes/咖啡沖煮參數.md", newName: "手沖參數" });
+  assert.ok("proposalId" in prop);
+  session.onUserTranscript("確認改名");
+
+  const expectedNotice =
+    "Obsidian is showing a dialog on screen asking whether to update links to this note. Tell the user to answer it.";
+  const applied = await session.apply_edit({ proposalId: prop.proposalId });
+  assert.deepEqual(applied, {
+    ok: true,
+    path: "Notes/咖啡沖煮參數.md",
+    newPath: "Notes/手沖參數.md",
+    notice: expectedNotice,
+  });
+
+  const undone = await session.undo_last_edit();
+  assert.deepEqual(undone, {
+    ok: true,
+    path: "Notes/咖啡沖煮參數.md",
+    notice: expectedNotice,
+  });
 });

@@ -3,9 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { floatToPcm16Base64, pcm16Base64ToFloat } from "../src/live/audio.ts";
-import { ToolDispatcher } from "../src/live/dispatch.ts";
+import { TOOL_DECLARATIONS, ToolDispatcher } from "../src/live/dispatch.ts";
 import type { EditProposalPreview, Host } from "../src/live/dispatch.ts";
+import { buildSystemPrompt } from "../src/live/prompt.ts";
 import type { VoiceMode } from "../src/live/prompt.ts";
+import { TEMPLATE_ROLES } from "../src/roles.ts";
 import { createTempVaultCopy } from "./node-vault-io.ts";
 
 const EXCLUDED = ["Private"];
@@ -528,4 +530,113 @@ test("16. confirmFromPanel does not clear the panel again on proposal_already_us
   assert.deepEqual(panelRes, { error: "proposal_already_used" });
   // Only one null from the winning apply_edit, not a second clear from confirmFromPanel.
   assert.equal(fake.proposals.filter((p) => p === null).length, 1);
+});
+
+test("17. dispatch routes propose_create and propose_rename with buffer clearing, showProposal, and panel confirm/cancel", async (t) => {
+  const { io, vaultDir, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  const toolNames = TOOL_DECLARATIONS.map((d) => d.name);
+  assert.equal(toolNames.includes("propose_create"), true);
+  assert.equal(toolNames.includes("propose_rename"), true);
+
+  const fake = createFakeHost();
+  const dispatcher = new ToolDispatcher(io, EXCLUDED, BACKUP_DIR, fake.host);
+  dispatcher.confirmSettleMs = 0;
+
+  // Earlier "確認" cannot confirm a subsequent propose_create.
+  dispatcher.onInputTranscription("確認");
+  const created = (await dispatcher.call("propose_create", {
+    path: "Notes/Dispatched Note",
+    content: "# Dispatched\n",
+  })) as { proposalId: string; kind: string; path: string };
+  assert.equal(created.kind, "create");
+  assert.equal(created.path, "Notes/Dispatched Note.md");
+  assert.equal(fake.proposals.at(-1)?.kind, "create");
+
+  assert.deepEqual(await dispatcher.call("apply_edit", { proposalId: created.proposalId }), {
+    error: "not_confirmed",
+  });
+  dispatcher.onInputTranscription("confirm");
+  const appliedCreate = (await dispatcher.call("apply_edit", { proposalId: created.proposalId })) as {
+    ok?: boolean;
+  };
+  assert.equal(appliedCreate.ok, true);
+  assert.equal(fs.readFileSync(path.join(vaultDir, "Notes/Dispatched Note.md"), "utf8"), "# Dispatched\n");
+  assert.equal(fake.proposals.at(-1), null);
+
+  // propose_rename works with panel confirm and failure clears panel proposal.
+  const badRename = await dispatcher.call("propose_rename", {
+    path: "Notes/Dispatched Note.md",
+    newName: "bad/name",
+  });
+  assert.deepEqual(badRename, { error: "invalid_path" });
+  assert.equal(fake.proposals.at(-1), null);
+
+  const renamed = (await dispatcher.call("propose_rename", {
+    path: "Notes/Dispatched Note.md",
+    newName: "Renamed Note",
+  })) as { proposalId: string; kind: string; newPath: string };
+  assert.equal(renamed.kind, "rename");
+  assert.equal(renamed.newPath, "Notes/Renamed Note.md");
+  assert.equal(fake.proposals.at(-1)?.kind, "rename");
+
+  const panelConfirm = (await dispatcher.confirmFromPanel(renamed.proposalId)) as { ok?: boolean };
+  assert.equal(panelConfirm.ok, true);
+  assert.equal(fs.existsSync(path.join(vaultDir, "Notes/Renamed Note.md")), true);
+  assert.equal(fs.existsSync(path.join(vaultDir, "Notes/Dispatched Note.md")), false);
+  assert.equal(fake.proposals.at(-1), null);
+});
+
+test("18. system prompt includes propose_create, propose_rename, undo/notice, and search_titles internal link rules in default and role modes", () => {
+  const undoDecl = TOOL_DECLARATIONS.find((d) => d.name === "undo_last_edit");
+  assert.match(undoDecl?.description ?? "", /create.*rename/i);
+
+  for (const prompt of [
+    buildSystemPrompt("A", "2026-12-18"),
+    buildSystemPrompt("B", "2026-12-18", TEMPLATE_ROLES[0]),
+  ]) {
+    assert.match(prompt, /propose_create/);
+    assert.match(prompt, /propose_rename/);
+    assert.match(prompt, /\[\[internal link\]\].*search_titles/i);
+    assert.match(prompt, /already_exists/);
+    assert.match(prompt, /notice/);
+  }
+});
+
+test("19. thrown create error on confirmFromPanel and apply_edit resolves to { error } and clears panel", async (t) => {
+  const { io, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  const throwingIo = Object.assign(Object.create(io), {
+    create: async () => {
+      throw new Error("disk full");
+    },
+  });
+
+  const fake = createFakeHost();
+  const dispatcher = new ToolDispatcher(throwingIo, EXCLUDED, BACKUP_DIR, fake.host);
+  dispatcher.confirmSettleMs = 0;
+
+  const p1 = (await dispatcher.call("propose_create", {
+    path: "Notes/WillFail1",
+    content: "hello",
+  })) as { proposalId: string };
+  assert.ok(fake.proposals.at(-1) !== null);
+
+  const panelRes = (await dispatcher.confirmFromPanel(p1.proposalId)) as { error?: string };
+  assert.deepEqual(panelRes, { error: "disk full" });
+  assert.equal(fake.proposals.at(-1), null);
+
+  const p2 = (await dispatcher.call("propose_create", {
+    path: "Notes/WillFail2",
+    content: "hello",
+  })) as { proposalId: string };
+  assert.ok(fake.proposals.at(-1) !== null);
+  dispatcher.onInputTranscription("確認建立");
+  const voiceRes = (await dispatcher.call("apply_edit", { proposalId: p2.proposalId })) as {
+    error?: string;
+  };
+  assert.deepEqual(voiceRes, { error: "disk full" });
+  assert.equal(fake.proposals.at(-1), null);
 });

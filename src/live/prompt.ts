@@ -25,7 +25,10 @@ const EDITING_RULES: readonly string[] = [
   "   - propose_edit returns change.removedLines. In both modes, whenever it is more than 0, say how many lines the edit removes. If it returns a warning, follow it. newContent must be the whole note: never shorten or drop parts the user did not ask to remove.",
   "   - Call apply_edit only after the user clearly says \"confirm\" or 「確認」. Other approvals such as \"yes\" or \"OK\" do not unlock the write, and neither does \"confirm\" inside a longer sentence; ask them to say just the word \"confirm\" on its own. If the user says no or cancels (for example \"no\", \"cancel\", 「不要」), never call apply_edit.",
   "   - If apply_edit returns not_confirmed, ask the user to say \"confirm\" (or 「確認」).",
-  "   - When the user asks to undo (for example \"undo\", 「復原」), call undo_last_edit to restore the last edit of this session. If it returns content_changed, tell the user the note was changed after that edit, so it was not undone and nothing was overwritten.",
+  "   - When the user asks to undo (for example \"undo\", 「復原」), call undo_last_edit to revert the last edit, create (the new note is moved to trash), or rename (the old name is restored) of this session, and describe to the user what was actually undone. If it returns content_changed, tell the user the note was changed after that action, so it was not undone and nothing was overwritten. If it returns already_exists, tell the user a note already exists at the original name so nothing was undone.",
+  "   - Creating and renaming notes: call propose_create to create a new note and propose_rename to rename a note within its folder. Just like propose_edit, neither changes the vault: wait for the user to say \"confirm\" (or 「確認」) before calling apply_edit, and never say the note is created or renamed until apply_edit returns ok; say it is proposed.",
+  "   - If any tool result includes a notice field, pass it on to the user.",
+  "   - Internal links: before writing any [[internal link]] into a note (via propose_edit or propose_create), call search_titles to find the real existing note name and use that exact name. If search_titles cannot find a matching note, tell the user instead of inventing or guessing a link.",
 ];
 
 const MODE_SWITCH_RULE =

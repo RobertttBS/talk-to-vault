@@ -1,5 +1,10 @@
 import { EditSession } from "../tools/edit.ts";
-import type { ApplyEditResult, ProposeEditResult } from "../tools/edit.ts";
+import type {
+  ApplyEditResult,
+  ProposeCreateResult,
+  ProposeEditResult,
+  ProposeRenameResult,
+} from "../tools/edit.ts";
 import {
   get_links,
   read_note,
@@ -16,7 +21,10 @@ import {
 import type { ExcludedFoldersSource, VaultIO } from "../tools/vault.ts";
 import type { VoiceMode } from "./prompt.ts";
 
-export type EditProposalPreview = Extract<ProposeEditResult, { proposalId: string }>;
+export type EditProposalPreview =
+  | Extract<ProposeEditResult, { proposalId: string }>
+  | Extract<ProposeCreateResult, { proposalId: string }>
+  | Extract<ProposeRenameResult, { proposalId: string }>;
 
 export interface Host {
   openNote(path: string): Promise<void>;
@@ -132,14 +140,52 @@ export const TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
     behavior: "BLOCKING",
   },
   {
+    name: "propose_create",
+    description: "Propose creating a new note. Only creates a proposal; does not create the file.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        path: {
+          type: "STRING",
+          description: "Vault-relative path for the new note (for example \"Notes/My Note.md\" or \"My Note\").",
+        },
+        content: {
+          type: "STRING",
+          description: "The full content of the new note.",
+        },
+      },
+      required: ["path", "content"],
+    },
+    behavior: "BLOCKING",
+  },
+  {
+    name: "propose_rename",
+    description: "Propose renaming a note within its current folder. Only creates a proposal; does not rename the file.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        path: {
+          type: "STRING",
+          description: "Target note path or name.",
+        },
+        newName: {
+          type: "STRING",
+          description: "The new filename (with or without .md; no folder path).",
+        },
+      },
+      required: ["path", "newName"],
+    },
+    behavior: "BLOCKING",
+  },
+  {
     name: "apply_edit",
-    description: "Apply an edit proposal. Succeeds only after the user has said \"confirm\" (or 確認).",
+    description: "Apply an edit, create, or rename proposal. Succeeds only after the user has said \"confirm\" (or 確認).",
     parameters: {
       type: "OBJECT",
       properties: {
         proposalId: {
           type: "STRING",
-          description: "The proposalId returned by propose_edit.",
+          description: "The proposalId returned by propose_edit, propose_create, or propose_rename.",
         },
       },
       required: ["proposalId"],
@@ -148,7 +194,7 @@ export const TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
   },
   {
     name: "undo_last_edit",
-    description: "Undo the last note edit made in this session.",
+    description: "Undo the last edit, create (moves the new note to trash), or rename (restores the old name) made in this session.",
     parameters: {
       type: "OBJECT",
       properties: {},
@@ -286,12 +332,37 @@ export class ToolDispatcher {
     }
   }
 
-  private async runApplyEdit(proposalId: string): Promise<ApplyEditResult> {
-    const result = await this.editSession.apply_edit({ proposalId });
-    if ("ok" in result && result.ok) {
+  private async runProposal<T extends ProposeEditResult | ProposeCreateResult | ProposeRenameResult>(
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      const result = await fn();
+      if ("proposalId" in result) {
+        // Clear buffered speech from before the proposal so earlier "確認" cannot confirm it.
+        this.transcriptBuffer = "";
+        this.host.showProposal(result);
+      } else {
+        this.host.showProposal(null);
+      }
+      return result;
+    } catch (err) {
       this.host.showProposal(null);
+      throw err;
     }
-    return result;
+  }
+
+  private async runApplyEdit(proposalId: string): Promise<ApplyEditResult | { error: string }> {
+    try {
+      const result = await this.editSession.apply_edit({ proposalId });
+      if ("ok" in result && result.ok) {
+        this.host.showProposal(null);
+      }
+      return result;
+    } catch (err) {
+      this.host.showProposal(null);
+      const message = err instanceof Error && err.message ? err.message : String(err);
+      return { error: message };
+    }
   }
 
   /** Confirm button in the panel: marks the proposal confirmed and applies it right away. */
@@ -349,20 +420,19 @@ export class ToolDispatcher {
         case "propose_edit": {
           const path = asString(args.path, "path");
           const newContent = asString(args.newContent, "newContent");
-          try {
-            const result = await this.editSession.propose_edit({ path, newContent });
-            if ("proposalId" in result) {
-              // Clear buffered speech from before the proposal so earlier "確認" cannot confirm it.
-              this.transcriptBuffer = "";
-              this.host.showProposal(result);
-            } else {
-              this.host.showProposal(null);
-            }
-            return result;
-          } catch (err) {
-            this.host.showProposal(null);
-            throw err;
-          }
+          return await this.runProposal(() => this.editSession.propose_edit({ path, newContent }));
+        }
+
+        case "propose_create": {
+          const path = asString(args.path, "path");
+          const content = asString(args.content, "content");
+          return await this.runProposal(() => this.editSession.propose_create({ path, content }));
+        }
+
+        case "propose_rename": {
+          const path = asString(args.path, "path");
+          const newName = asString(args.newName, "newName");
+          return await this.runProposal(() => this.editSession.propose_rename({ path, newName }));
         }
 
         case "apply_edit": {
