@@ -7,6 +7,8 @@ import {
   SecretComponent,
   Setting,
   TFile,
+  getAllTags,
+  parseFrontMatterAliases,
 } from "obsidian";
 import { ToolDispatcher } from "./live/dispatch.ts";
 import type { EditProposalPreview, Host } from "./live/dispatch.ts";
@@ -14,7 +16,7 @@ import { LiveSession } from "./live/gemini-live.ts";
 import type { VoiceMode } from "./live/prompt.ts";
 import { EditSession } from "./tools/edit.ts";
 import { normalizePath } from "./tools/vault.ts";
-import type { VaultIO } from "./tools/vault.ts";
+import type { NoteMetadata, VaultIO } from "./tools/vault.ts";
 import {
   VIEW_TYPE_VOICE,
   VoiceView,
@@ -56,6 +58,26 @@ class ObsidianVaultIO implements VaultIO {
       return await this.app.vault.read(abstract);
     }
     return await this.app.vault.adapter.read(norm);
+  }
+
+  async cachedRead(path: string): Promise<string> {
+    const abstract = this.app.vault.getAbstractFileByPath(normalizePath(path));
+    if (abstract instanceof TFile) {
+      return await this.app.vault.cachedRead(abstract);
+    }
+    return await this.read(path);
+  }
+
+  metadata(path: string): NoteMetadata | null {
+    const abstract = this.app.vault.getAbstractFileByPath(normalizePath(path));
+    if (!(abstract instanceof TFile)) return null;
+    const cache = this.app.metadataCache.getFileCache(abstract);
+    if (!cache) return null; // not indexed yet: the caller parses the file instead
+    return {
+      aliases: parseFrontMatterAliases(cache.frontmatter) ?? [],
+      headings: (cache.headings ?? []).map((h) => h.heading),
+      tags: getAllTags(cache) ?? [],
+    };
   }
 
   async write(path: string, data: string): Promise<void> {

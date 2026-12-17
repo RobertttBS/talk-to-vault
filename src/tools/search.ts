@@ -4,6 +4,7 @@ import {
   noteDate,
   parseNoteMetadata,
   partitionNotes,
+  readForSearch,
   resolveNote,
 } from "./vault.ts";
 import type { DateRange, VaultIO } from "./vault.ts";
@@ -105,8 +106,8 @@ export async function search_titles(
       continue;
     }
 
-    const content = await io.read(file.path);
-    const meta = parseNoteMetadata(content);
+    // Use the app's parsed metadata when it has it, so a title search does not read every note.
+    const meta = io.metadata?.(file.path) ?? parseNoteMetadata(await readForSearch(io, file.path));
 
     if (meta.aliases.some(hasAll)) {
       results.push({ path: file.path, name, matchedOn: "alias" });
@@ -165,7 +166,7 @@ export async function search_content(
       continue;
     }
 
-    const content = await io.read(file.path);
+    const content = await readForSearch(io, file.path);
     const lower = content.toLowerCase();
 
     let hits = 0;
@@ -222,7 +223,7 @@ export async function read_note(
       : { error: resolved.status };
   }
 
-  const content = await io.read(resolved.file.path);
+  const content = await readForSearch(io, resolved.file.path);
   return {
     path: resolved.file.path,
     name: basenameNoExt(resolved.file.path),
@@ -247,7 +248,7 @@ export async function get_links(
   }
 
   const target = resolved.file;
-  const targetContent = await io.read(target.path);
+  const targetContent = await readForSearch(io, target.path);
 
   const outgoingSet = new Set<string>();
   const unresolvedSet = new Set<string>();
@@ -268,7 +269,7 @@ export async function get_links(
   const incomingSet = new Set<string>();
   for (const file of allowed) {
     if (file.path === target.path) continue;
-    const content = await io.read(file.path);
+    const content = await readForSearch(io, file.path);
     for (const linkTarget of extractWikilinks(content)) {
       const linkResolved = resolveNote(linkTarget, allowed, excluded);
       if (linkResolved.status === "found" && linkResolved.file.path === target.path) {

@@ -5,6 +5,24 @@ export interface VaultIO {
   exists(path: string): Promise<boolean>;
   listDir(dir: string): Promise<string[]>; // for the backup folder
   remove(path: string): Promise<void>; // for deleting expired backups
+  /**
+   * Optional fast path for searches: content from the app's cache. Edits always use read(), which
+   * goes to disk, so a proposal is checked against what is really there.
+   */
+  cachedRead?(path: string): Promise<string>;
+  /** Optional fast path for search_titles: aliases, headings and tags the app has already parsed. */
+  metadata?(path: string): NoteMetadata | null;
+}
+
+export interface NoteMetadata {
+  aliases: string[];
+  headings: string[];
+  /** Tags with or without a leading "#". */
+  tags: string[];
+}
+
+export function readForSearch(io: VaultIO, path: string): Promise<string> {
+  return io.cachedRead ? io.cachedRead(path) : io.read(path);
 }
 
 /** A fixed list, or a getter read on every use so settings changes apply mid-session. */

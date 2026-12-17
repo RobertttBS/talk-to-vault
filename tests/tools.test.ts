@@ -528,3 +528,36 @@ test("12. propose_edit reports removed lines and warns about large deletions", a
   assert.equal(small.change.removedLines, 1);
   assert.equal(small.change.largeDeletion, false);
 });
+
+test("13. search_titles uses cached metadata instead of reading every note", async (t) => {
+  const { io, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  let diskReads = 0;
+  let cachedReads = 0;
+  const cachedIo = Object.assign(Object.create(io), {
+    read: async (p: string) => {
+      diskReads++;
+      return io.read(p);
+    },
+    cachedRead: async (p: string) => {
+      cachedReads++;
+      return io.read(p);
+    },
+    metadata: (p: string) =>
+      p === "Notes/讀書清單.md"
+        ? { aliases: ["reading list"], headings: [], tags: ["#books"] }
+        : { aliases: [], headings: [], tags: [] },
+  });
+
+  const byAlias = await search_titles(cachedIo, EXCLUDED, { query: "reading list" });
+  assert.deepEqual(byAlias.results, [{ path: "Notes/讀書清單.md", name: "讀書清單", matchedOn: "alias" }]);
+  const byTag = await search_titles(cachedIo, EXCLUDED, { query: "#books" });
+  assert.deepEqual(byTag.results.map((r) => r.matchedOn), ["tag"]);
+  assert.equal(diskReads + cachedReads, 0);
+
+  // Content search uses the cache too, never the disk read reserved for edits.
+  await search_content(cachedIo, EXCLUDED, { keywords: ["咖啡"] });
+  assert.equal(diskReads, 0);
+  assert.ok(cachedReads > 0);
+});
