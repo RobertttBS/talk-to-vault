@@ -119,7 +119,7 @@ npm run build   # type check and bundle src/ into main.js
 npm run link    # symlink main.js, manifest.json, and styles.css into test-vault/
 ```
 
-The tests and `npm run link` use a local `test-vault/`, which is not included in the repository. `acceptance-m1.md` lists the manual acceptance cases.
+The tests and `npm run link` use a local `test-vault/`, which is not included in the repository. [`docs/acceptance-m1.md`](docs/acceptance-m1.md) lists the manual acceptance cases.
 
 ## License
 

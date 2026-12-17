@@ -2,15 +2,15 @@
 
 ## Current state
 
-Status: M1 accepted. User ran `acceptance-m1.md` (S1, S3, S4, AC-C) and the `Robert_OB` smoke test; all passed after two Step 4 fixes.
+Status: M1 accepted. User ran `docs/acceptance-m1.md` (S1, S3, S4, AC-C) and the `Robert_OB` smoke test; all passed after two Step 4 fixes.
 Last meaningful update: 2026-12-17
 Current milestone: M1 done; M2 (mobile: AC-C-5, AC-C-6, mobile search speed) not planned yet.
 Current blocking issue: none.
 
 ## Active goals
 
-1. Goal: Obsidian plugin that lets the user query, open and edit vault notes by voice (S1, S3, S4 in `spec.md`).
-   Acceptance condition: `spec.md` section 12 (23 cases; safety cases 100%, quality cases 2 of 3 tries).
+1. Goal: Obsidian plugin that lets the user query, open and edit vault notes by voice (S1, S3, S4 in `docs/spec.md`).
+   Acceptance condition: `docs/spec.md` section 12 (23 cases; safety cases 100%, quality cases 2 of 3 tries).
    Evidence status: Reported
 
 ## Durable project facts
@@ -19,7 +19,7 @@ Current blocking issue: none.
   Scope: sizing for keyword search latency.
   Evidence: file count on 2026-12-17.
 - Fact: Daily note filename formats in `Robert_OB/Notes/DailyNotes`: `YYYY-MM-DD`, `YYYY-MM-DD title`, `YYYYMMDD - title`, `YYYY-Www`.
-  Scope: date rule in `spec.md` 11.2.
+  Scope: date rule in `docs/spec.md` 11.2.
   Evidence: filename census on 2026-12-17.
 
 ## Architecture and decisions
@@ -28,7 +28,7 @@ Current blocking issue: none.
 
 Status: Accepted
 Context: Discussed with the user question by question (Q1-Q18).
-Decision: All decisions are in `spec.md`. Key points: Gemini Live over WebSocket from the plugin, no backend; keyword search (no vector index); write only after spoken confirmation, with 7-day backup and voice undo; excluded-folder list.
+Decision: All decisions are in `docs/spec.md`. Key points: Gemini Live over WebSocket from the plugin, no backend; keyword search (no vector index); write only after spoken confirmation, with 7-day backup and voice undo; excluded-folder list.
 Reason: Privacy (only matched snippets leave the device), no index to sync to mobile, smallest implementation.
 Impact: Vector search is deferred until AC-S1-1 or AC-S3-2 misses its threshold.
 Verification: Not applicable (decision).
@@ -146,7 +146,7 @@ Verification: Not applicable (decision).
   Next action: user runs one real voice session; user decides new public repo vs. making this one public; then GitHub Release `0.1.0` (`main.js`, `manifest.json`, `styles.css`) and submission on the web at community.obsidian.md (no longer a PR to `obsidianmd/obsidian-releases`).
 - TODO: Mobile milestone (M2).
   Priority: high.
-  Next action: write `plan-m2.md` for AC-C-5, AC-C-6 and mobile search speed.
+  Next action: write `docs/plan-m2.md` for AC-C-5, AC-C-6 and mobile search speed.
 
 ## Resolved debug summaries
 
@@ -154,7 +154,7 @@ None.
 
 ## Handoff summary
 
-Read first: `spec.md` (sections 3-12), then `plan-m1.md`.
+Read first: `docs/spec.md` (sections 3-12), then `docs/plan-m1.md`.
 Current priority: M1 desktop prototype plus test vault.
-Do not repeat: the requirements discussion; every question is decided in `spec.md`.
+Do not repeat: the requirements discussion; every question is decided in `docs/spec.md`.
 Next action: plan M2 (mobile); M1 is accepted.
