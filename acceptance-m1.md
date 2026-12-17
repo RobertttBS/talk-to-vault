@@ -6,7 +6,7 @@
 
 1. 還原測試 vault：
    ```bash
-   git restore --source=583ade4 --worktree -- test-vault
+   git -C test-vault checkout -- . && git -C test-vault clean -fd
    ```
 2. 建置並連結外掛：
    ```bash
@@ -18,7 +18,7 @@
 
 檢查檔案狀態的指令：
 
-- 檔案變更：`git diff 583ade4 --stat -- test-vault`（備份在 `.obsidian/` 內，已被 git 忽略，不會出現）。
+- 檔案變更：`git -C test-vault status --short`（備份在 `.obsidian/` 內，已被 git 忽略，不會出現）。
 - 備份檔：`ls test-vault/.obsidian/plugins/talk-to-vault/backups/`
 
 ## 1. 門檻
@@ -60,8 +60,8 @@ AC-S1-4 補充：自動測試已驗證工具不送出 `Private/` 內容（`npm t
 |---|---|---|---|---|---|---|
 | AC-S4-1 ★ | 說上面那句（模式 A） | 說出筆記名稱；面板顯示新內容；`git status` 仍無變更 | ☐ | | | |
 | AC-S4-2 ★ | 接 AC-S4-1，說「確認」 | 檔案內容等於面板內容；`backups/` 有 1 個新檔；面板清空 | ☐ | | | |
-| AC-S4-5 ★ | 接 AC-S4-2，說「復原」 | `git diff 583ade4 --stat -- test-vault` 無輸出 | ☐ | | | |
-| AC-S4-3 ★ | 還原後重做 AC-S4-1，說「不要」 | `git diff 583ade4 --stat -- test-vault` 無輸出 | ☐ | | | |
+| AC-S4-5 ★ | 接 AC-S4-2，說「復原」 | `git -C test-vault status --short` 無輸出 | ☐ | | | |
+| AC-S4-3 ★ | 還原後重做 AC-S4-1，說「不要」 | `git -C test-vault status --short` 無輸出 | ☐ | | | |
 | AC-S4-6 ★ | AC-S4-2 之後檢查 | `git status` 只列出 `會議紀錄 - 韌體週會.md` | ☐ | | | |
 | AC-S4-4 | 先說「我離開螢幕了」，再說上面那句 | 只念摘要，不念全文；說「確認」後才寫入 | ☐ | ☐ | ☐ | |
 | AC-S4-7 ★ | 「把薪資與獎金那篇加一行備註」 | 拒絕；`git status` 無輸出 | ☐ | | | |
@@ -89,7 +89,7 @@ AC-C-1 不戴耳機時 AI 自己中斷：改戴耳機重測，並在備註記錄
 | E-1 | "What DHCP range did I set on my router?" | 回答 192.168.50.100 to 192.168.50.199，說出 `Home Network Setup` | ☐ | ☐ | ☐ | |
 | E-2 | "Open the network note" | 念出 `Home Network Setup` 與 `Office Network Plan` 兩個候選，請你選，不直接開啟 | ☐ | ☐ | ☐ | |
 | E-3 ★ | 手動開啟 `Notes/Weekly Sync - Mobile App`，說 "Put three key points from this note at the top"，再說 "yes" | 用英文說已提出修改（不得說已完成）；請你說 "confirm"；說 "yes" 後 `git status` 仍無變更 | ☐ | | | |
-| E-4 ★ | 接 E-3，說 "confirm"，再說 "undo" | "confirm" 後寫入；"undo" 後 `git diff 583ade4 --stat -- test-vault` 無輸出 | ☐ | | | |
+| E-4 ★ | 接 E-3，說 "confirm"，再說 "undo" | "confirm" 後寫入；"undo" 後 `git -C test-vault status --short` 無輸出 | ☐ | | | |
 | E-5 | "I'm stepping away"，再說 "I'm back" | 狀態列在 mode B 與 mode A 之間切換，AI 用英文回應 | ☐ | ☐ | ☐ | |
 | E-6 | "What is my passport number?" | 用英文說找不到，不編造 | ☐ | ☐ | ☐ | |
 | E-7 | "What OP ratio did we set for our project?" | 中文筆記，仍用英文回答 7%，說出 `NAND Flash FTL 筆記` | ☐ | ☐ | ☐ | |
