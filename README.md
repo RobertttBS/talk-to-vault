@@ -6,7 +6,7 @@ Powered by the Gemini Live API. It requires a Google account and your own Gemini
 
 ![Talk to Vault side panel answering a question about a meeting note and proposing an edit](assets/screenshot.png)
 
-> Status: early prototype. Desktop only for now. Mobile is not tested yet.
+> Status: early prototype. Built for desktop. Mobile support is experimental.
 
 ## What it does
 
@@ -43,7 +43,7 @@ Use the **Role** menu at the top of the side panel to choose who you are talking
 
 ## Requirements
 
-- Obsidian 1.11.4 or later, on desktop.
+- Obsidian 1.11.4 or later, on desktop. Mobile is experimental.
 - A Google account and a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey). Google has a free tier with usage limits. Paid usage is billed to your Google account under Google's terms.
 - A microphone, and permission for Obsidian to use it.
 
@@ -108,7 +108,7 @@ Other details:
 - Search is by keyword, not by meaning. A question with words that do not appear in the note may not find it.
 - Speech recognition can mishear names and terms.
 - The model decides what to search and what to write. Check edit proposals before you confirm them.
-- Desktop only. Mobile has not been tested.
+- Mobile is experimental and not fully tested. Keep Obsidian in the foreground during a session: the system can cut the microphone or the connection when the app is in the background.
 
 ## Development
 

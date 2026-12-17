@@ -111,6 +111,7 @@ export class VoiceAudio {
 
   private pendingSamples: number[] = [];
   private idleListener: (() => void) | null = null;
+  private recoverGen = 0;
 
   /** Called when queued speech has finished playing or was cut off. */
   setIdleListener(listener: (() => void) | null): void {
@@ -121,8 +122,8 @@ export class VoiceAudio {
     if (!this.playCtx) {
       this.playCtx = new AudioContext({ sampleRate: PLAYBACK_SAMPLE_RATE });
     }
-    if (this.playCtx.state === "suspended") {
-      void this.playCtx.resume();
+    if (this.playCtx.state !== "running" && this.playCtx.state !== "closed") {
+      void this.playCtx.resume().catch(() => {});
     }
   }
 
@@ -270,6 +271,29 @@ export class VoiceAudio {
     this.activeSources.clear();
     this.nextPlayTime = 0;
     if (wasPlaying && !this.stopped) this.idleListener?.();
+  }
+
+  cancelRecover(): void {
+    this.recoverGen++;
+  }
+
+  async recover(): Promise<boolean> {
+    const gen = ++this.recoverGen;
+    const deadline = Date.now() + 2000;
+    for (;;) {
+      // No capture to check, or hidden again while waiting: decide on the next return instead.
+      if (!this.stream || document.hidden) return true;
+      const tracks = this.stream.getAudioTracks();
+      if (tracks.some((t) => t.readyState === "ended")) return false;
+      const idle = [this.captureCtx, this.playCtx].filter((c) => c !== null && c.state !== "running");
+      // An interrupted microphone can stay "live" but muted, delivering only silence.
+      if (idle.length === 0 && !tracks.some((t) => t.muted)) return true;
+      if (Date.now() >= deadline) return false;
+      // iOS can reject or hang resume() until it releases the interruption, so retry without awaiting.
+      for (const c of idle) void c?.resume().catch(() => {});
+      await new Promise((r) => setTimeout(r, 200));
+      if (gen !== this.recoverGen) return true;
+    }
   }
 
   private stopStreamTracks(): void {

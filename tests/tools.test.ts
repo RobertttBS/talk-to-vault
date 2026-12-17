@@ -720,3 +720,22 @@ test("17. undo_last_edit skips a blocked top entry, undoes an older entry, and s
   assert.equal(fs.readFileSync(absB, "utf8"), origB);
   assert.deepEqual(await session.undo_last_edit(), { error: "nothing_to_undo" });
 });
+
+test("18. search_content counts adjacent matches without consuming boundary chars and still rejects mid-word English hits", async (t) => {
+  const { io, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  await io.write("Notes/aaa-ssd-one.md", "ssd控制");
+  await io.write("Notes/zzz-ssd-two.md", "ssd控制ssd控制");
+  const ssdRes = await search_content(io, EXCLUDED, { keywords: ["ssd控制"] });
+  assert.equal(ssdRes.results[0]?.path, "Notes/zzz-ssd-two.md");
+
+  await io.write("Notes/aaa-cpp-one.md", "c++");
+  await io.write("Notes/zzz-cpp-two.md", "c++c++");
+  const cppRes = await search_content(io, EXCLUDED, { keywords: ["c++"] });
+  assert.equal(cppRes.results[0]?.path, "Notes/zzz-cpp-two.md");
+
+  await io.write("Notes/coop.md", "cooperative");
+  const opRes = await search_content(io, EXCLUDED, { keywords: ["op"] });
+  assert.equal(opRes.results.some((r) => r.path === "Notes/coop.md"), false);
+});

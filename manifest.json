@@ -5,5 +5,5 @@
   "minAppVersion": "1.11.4",
   "description": "Voice assistant for querying, navigating, and editing vault notes.",
   "author": "Robert",
-  "isDesktopOnly": true
+  "isDesktopOnly": false
 }

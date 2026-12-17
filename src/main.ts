@@ -615,6 +615,10 @@ export default class ObsidianVoicePlugin extends Plugin {
   private ribbonEl: HTMLElement | null = null;
   private activityLabel: string | null = null;
   private lastOpenedNotePath: string | null = null;
+  private wakeLock: WakeLockSentinel | null = null;
+  private returnedToForegroundAt = 0;
+  /** The session that was running when the app was last hidden. */
+  private backgroundedSession: LiveSession | null = null;
 
   private get backupDir(): string {
     const dir = this.manifest.dir ?? ".obsidian/plugins/talk-to-vault";
@@ -674,7 +678,44 @@ export default class ObsidianVoicePlugin extends Plugin {
       }),
     );
 
+    this.registerDomEvent(document, "visibilitychange", () => {
+      if (document.hidden) {
+        this.backgroundedSession = this.session;
+        if (Platform.isMobile) this.session?.onBackground();
+        return;
+      }
+      this.returnedToForegroundAt = Date.now();
+      if (Platform.isMobile) {
+        this.session?.onForeground();
+        void this.session?.checkAudio();
+      }
+      // The system drops the wake lock whenever the app is hidden.
+      void this.syncWakeLock();
+    });
+
     this.addSettingTab(new ObsidianVoiceSettingTab(this.app, this));
+  }
+
+  /** Keeps a phone's screen on while a session is running. */
+  private async syncWakeLock(): Promise<void> {
+    if (!Platform.isMobile || !("wakeLock" in navigator)) return;
+    if (!this.viewState.sessionActive) {
+      void this.wakeLock?.release().catch(() => {});
+      this.wakeLock = null;
+      return;
+    }
+    if (document.hidden || (this.wakeLock && !this.wakeLock.released)) return;
+    try {
+      const lock = await navigator.wakeLock.request("screen");
+      // While the request was pending, the session may have ended or another request may have won.
+      if (!this.viewState.sessionActive || (this.wakeLock && !this.wakeLock.released)) {
+        void lock.release().catch(() => {});
+        return;
+      }
+      this.wakeLock = lock;
+    } catch (err) {
+      console.warn("[talk-to-vault] wake lock request failed:", err);
+    }
   }
 
   onunload(): void {
@@ -837,6 +878,7 @@ export default class ObsidianVoicePlugin extends Plugin {
 
   private setSessionActive(active: boolean): void {
     this.viewState.sessionActive = active;
+    void this.syncWakeLock();
     if (!active) {
       this.viewState.sessionRole = null;
     }
@@ -1052,6 +1094,7 @@ export default class ObsidianVoicePlugin extends Plugin {
       getMode: () => this.mode,
       role: sessionRole,
       dispatcher,
+      shouldDeferReconnect: () => Platform.isMobile && document.hidden,
       onStatus: (status) => {
         if (this.session !== sessionRef) return;
         this.activityLabel = null;
@@ -1076,8 +1119,16 @@ export default class ObsidianVoicePlugin extends Plugin {
         if (this.session !== sessionRef) return;
         this.breakTranscriptTurn();
       },
-      onEnded: (reason) => {
+      onEnded: (reason, connectionLost) => {
         if (this.session !== sessionRef) return;
+        if (
+          connectionLost &&
+          Platform.isMobile &&
+          this.backgroundedSession === sessionRef &&
+          (document.hidden || Date.now() - this.returnedToForegroundAt < 15_000)
+        ) {
+          reason = `Disconnected while Obsidian was in the background. Tap Start to talk again. (${reason})`;
+        }
         this.session = null;
         this.dispatcher = null;
         this.setSessionActive(false);

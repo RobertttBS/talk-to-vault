@@ -136,10 +136,16 @@ export async function search_content(
   // underscores ("OP比例" matches "OP 比例"). Rank by distinct words matched, then by total hits.
   const keywords = [
     ...new Set(params.keywords.flatMap((k) => k.toLowerCase().split(SPLIT_RE)).filter(Boolean)),
-  ].map((w) => {
-    const body = Array.from(w.replace(/[_-]+/g, "")).map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[\\s_-]*");
+  ].flatMap((w) => {
+    const chars = Array.from(w.replace(/[_-]+/g, ""));
+    if (chars.length === 0) return [];
+    const body = chars.map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[\\s_-]*");
     // English words match from a word start only: "op" matches "OP 比例", not "cooperative".
-    return new RegExp(/^[a-z0-9]/.test(w) ? `(?<![a-z0-9])${body}` : body, "g");
+    // No lookbehind: WebKit before iOS 16.4 rejects it. Preceding char is checked in the exec loop.
+    return [{
+      re: new RegExp(body, "g"),
+      needWordStart: /^[a-z0-9]/.test(w),
+    }];
   });
   if (keywords.length === 0) {
     return { results: [] };
@@ -175,7 +181,13 @@ export async function search_content(
 
     for (const kw of keywords) {
       const before = hits;
-      for (const m of lower.matchAll(kw)) {
+      kw.re.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = kw.re.exec(lower)) !== null) {
+        if (kw.needWordStart && m.index > 0 && /[a-z0-9]/.test(lower[m.index - 1])) {
+          kw.re.lastIndex = m.index + 1;
+          continue;
+        }
         hits++;
         if (firstHitIndex === -1 || m.index < firstHitIndex) {
           firstHitIndex = m.index;

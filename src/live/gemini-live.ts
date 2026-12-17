@@ -16,6 +16,8 @@ const MAX_RECONNECT_ATTEMPTS = 2;
 const WS_CONNECTING = 0;
 const WS_OPEN = 1;
 const SILENCE_END_MS = 10_000;
+const SILENCE_REPLY_TIMEOUT_MS = 30_000;
+const BACKGROUND_RECONNECT_MS = 15_000;
 const SILENCE_SYSTEM_MESSAGE =
   "(System message: the user has been silent for 2 minutes. Only ask the user, in their language, whether they want to end the session.)";
 const SILENCE_SYSTEM_MESSAGE_ROLE =
@@ -28,6 +30,9 @@ export interface SessionAudio {
   startCapture(onAudioBase64: (b64: string) => void): Promise<void>;
   enqueuePcm16Base64(b64: string): void;
   stopPlayback(): void;
+  /** Tries to revive audio after the app was in the background; false if it cannot capture or play. */
+  recover?(): Promise<boolean>;
+  cancelRecover?(): void;
   stop(): void;
 }
 
@@ -71,7 +76,10 @@ export interface LiveSessionOptions {
   onTranscript: (speaker: "user" | "ai", text: string) => void;
   onTurnComplete?: () => void;
   onInterrupted?: () => void;
-  onEnded: (reason: string) => void;
+  /** When true, reconnects defer opening a socket until `onForeground()`. */
+  shouldDeferReconnect?: () => boolean;
+  /** `connectionLost` is true when an established connection to Gemini was lost. */
+  onEnded: (reason: string, connectionLost: boolean) => void;
 }
 
 interface GeminiFunctionCall {
@@ -133,6 +141,8 @@ export class LiveSession {
   /** Latest handle from sessionResumptionUpdate; lets a new connection continue the same conversation. */
   private resumeHandle: string | null = null;
   private reconnecting = false;
+  private reconnectDeferred = false;
+  private hiddenAt: number | null = null;
   /** True from goAway until the new connection is opened, while in-flight tool calls finish. */
   private awaitingHandover = false;
   private reconnectAttempts = 0;
@@ -167,6 +177,44 @@ export class LiveSession {
     this.audio.preparePlayback();
     this.options.onStatus("Connecting...");
     this.connect();
+  }
+
+  /** Ends the session if the system took the microphone or speaker away, instead of showing "Listening". */
+  async checkAudio(): Promise<void> {
+    if (this.stopped || !this.audio.recover) return;
+    if (!(await this.audio.recover())) this.stop("The microphone or speaker stopped working. Tap Start to talk again.");
+  }
+
+  onBackground(): void {
+    if (this.stopped) return;
+    this.audio.cancelRecover?.();
+    this.hiddenAt = Date.now();
+  }
+
+  onForeground(): void {
+    const hiddenAt = this.hiddenAt;
+    this.hiddenAt = null;
+    if (this.stopped) return;
+
+    if (this.reconnectDeferred) {
+      this.reconnectDeferred = false;
+      this.reconnectAttempts++;
+      this.toolQueue = this.toolQueue
+        .then(() => this.reconnect())
+        .catch((err) => {
+          this.stop(`Could not reconnect to Gemini: ${String(err)}`, true);
+        });
+      return;
+    }
+
+    if (
+      !this.reconnecting &&
+      hiddenAt !== null &&
+      Date.now() - hiddenAt >= BACKGROUND_RECONNECT_MS &&
+      this.canResume()
+    ) {
+      this.scheduleReconnect();
+    }
   }
 
   private connect(): void {
@@ -249,12 +297,19 @@ export class LiveSession {
         this.scheduleReconnect();
         return;
       }
-      this.stop(summary);
+      const connectionLost =
+        this.setupDone && (ev.code === 1001 || ev.code === 1006 || ev.code === 1012);
+      this.stop(summary, connectionLost);
     };
   }
 
+  private shouldDeferReconnect(): boolean {
+    return this.options.shouldDeferReconnect?.() ?? false;
+  }
+
   private canResume(): boolean {
-    return this.setupDone && this.resumeHandle !== null && this.reconnectAttempts < MAX_RECONNECT_ATTEMPTS;
+    if (!this.setupDone || this.resumeHandle === null) return false;
+    return this.shouldDeferReconnect() || this.reconnectAttempts < MAX_RECONNECT_ATTEMPTS;
   }
 
   /**
@@ -265,18 +320,26 @@ export class LiveSession {
     if (this.reconnecting) return;
     this.reconnecting = true;
     this.awaitingHandover = true;
-    this.reconnectAttempts++;
+    this.clearSilenceTimers();
+    this.awaitingSilenceReply = false;
+    if (!this.shouldDeferReconnect()) {
+      this.reconnectAttempts++;
+    }
     this.options.onStatus("Reconnecting...");
     this.toolQueue = this.toolQueue
       .then(() => this.reconnect())
       .catch((err) => {
-        this.stop(`Could not reconnect to Gemini: ${String(err)}`);
+        this.stop(`Could not reconnect to Gemini: ${String(err)}`, true);
       });
   }
 
   private reconnect(): void {
-    this.awaitingHandover = false;
     if (this.stopped) return;
+    if (this.shouldDeferReconnect()) {
+      this.reconnectDeferred = true;
+      return;
+    }
+    this.awaitingHandover = false;
     this.options.dispatcher.onTurnComplete();
     this.options.onTurnComplete?.();
     this.ready = false;
@@ -359,7 +422,7 @@ export class LiveSession {
         this.scheduleReconnect();
         return;
       }
-      this.stop("Gemini ended the session because the connection reached its time limit. Start a new session to continue.");
+      this.stop("Gemini ended the session because the connection reached its time limit. Start a new session to continue.", true);
       return;
     }
 
@@ -407,6 +470,10 @@ export class LiveSession {
         this.options.onTurnComplete?.();
         if (this.awaitingSilenceReply) {
           this.awaitingSilenceReply = false;
+          if (this.silenceEndTimer !== null) {
+            clearTimeout(this.silenceEndTimer);
+            this.silenceEndTimer = null;
+          }
           this.silenceEndTimer = setTimeout(() => {
             if (!this.stopped) {
               this.stop("Session ended after silence timeout");
@@ -487,6 +554,11 @@ export class LiveSession {
           text: this.options.role ? SILENCE_SYSTEM_MESSAGE_ROLE : SILENCE_SYSTEM_MESSAGE,
         },
       });
+      this.silenceEndTimer = setTimeout(() => {
+        if (!this.stopped) {
+          this.stop("Gemini stopped responding. Start a new session to continue.", true);
+        }
+      }, SILENCE_REPLY_TIMEOUT_MS);
     }, SILENCE_PROMPT_MS);
   }
 
@@ -525,10 +597,12 @@ export class LiveSession {
     this.ws.send(JSON.stringify(payload));
   }
 
-  stop(reason = "Session ended"): void {
+  stop(reason = "Session ended", connectionLost = false): void {
     if (this.stopped) return;
     this.stopped = true;
     this.ready = false;
+    this.reconnectDeferred = false;
+    this.hiddenAt = null;
     this.pending = [];
     this.clearSilenceTimers();
     this.audio.stop();
@@ -550,6 +624,6 @@ export class LiveSession {
     }
 
     this.options.onStatus(reason);
-    this.options.onEnded(reason);
+    this.options.onEnded(reason, connectionLost);
   }
 }
