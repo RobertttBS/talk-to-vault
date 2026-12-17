@@ -57,7 +57,7 @@ Open **Settings → Talk to Vault**:
 ## Usage
 
 1. Click the microphone icon in the left ribbon, or run **Talk to Vault: Start or stop voice session** from the command palette.
-2. Talk. The side panel shows the status, the mode, the sources, any edit proposal, and the transcript.
+2. Talk. The side panel and the status bar show what it is doing right now ("Listening", "Searching notes...", "Thinking...", "Speaking"), and the mic icon is coloured while the microphone is on. The panel also shows the mode, the sources, any edit proposal, and the transcript.
 3. To stop, click the icon again, run the command again, or say goodbye.
 
 Gemini closes each connection after about 10 minutes. The plugin then reconnects and resumes the same conversation, so a pending edit proposal and the undo history are kept. The panel shows "Reconnecting..." for a moment.

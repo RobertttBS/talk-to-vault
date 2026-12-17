@@ -157,3 +157,45 @@ test("3. without a resumption handle, goAway still ends the session", async (t) 
   assert.equal(ended.length, 1);
   assert.match(ended[0], /time limit/);
 });
+
+test("4. activity goes listening -> searching -> thinking -> speaking -> listening", async (t) => {
+  const { io, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+  let idle: (() => void) | null = null;
+  const audio: SessionAudio = {
+    ...fakeAudio,
+    setIdleListener(l) {
+      idle = l;
+    },
+  };
+  const sockets: FakeSocket[] = [];
+  const labels: string[] = [];
+  const session = new LiveSession({
+    apiKey: "k",
+    model: "m",
+    initialMode: "A",
+    dispatcher: new ToolDispatcher(io, [], BACKUP_DIR, host),
+    audio,
+    createWebSocket: () => {
+      const s = new FakeSocket();
+      sockets.push(s);
+      return s as unknown as WebSocket;
+    },
+    onStatus: () => {},
+    onActivity: (_k, label) => labels.push(label),
+    onTranscript: () => {},
+    onEnded: () => {},
+  });
+  t.after(() => session.stop());
+
+  await session.start();
+  sockets[0].open();
+  sockets[0].server({ setupComplete: {} });
+  await flush();
+  sockets[0].server({ toolCall: { functionCalls: [{ id: "c1", name: "search_content", args: { keywords: ["咖啡"] } }] } });
+  await flush();
+  sockets[0].server({ serverContent: { modelTurn: { parts: [{ inlineData: { data: "AAAA" } }] } } });
+  await flush();
+  (idle as unknown as () => void)();
+  assert.deepEqual(labels, ["Listening", "Searching notes...", "Thinking...", "Speaking", "Listening"]);
+});

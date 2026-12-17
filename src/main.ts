@@ -210,6 +210,8 @@ export default class ObsidianVoicePlugin extends Plugin {
   private viewState: VoiceViewState = createInitialViewState("A");
   private session: LiveSession | null = null;
   private statusBarEl: HTMLElement | null = null;
+  private ribbonEl: HTMLElement | null = null;
+  private activityLabel: string | null = null;
   private lastOpenedNotePath: string | null = null;
 
   private get backupDir(): string {
@@ -237,7 +239,7 @@ export default class ObsidianVoicePlugin extends Plugin {
       (leaf) => new VoiceView(leaf, this.viewState),
     );
 
-    this.addRibbonIcon("mic", "Start or stop voice session", () => {
+    this.ribbonEl = this.addRibbonIcon("mic", "Start voice session", () => {
       void this.toggleSession();
     });
 
@@ -313,12 +315,20 @@ export default class ObsidianVoicePlugin extends Plugin {
   }
 
   private updateStatusBar(): void {
+    const active = this.session !== null;
+    if (this.ribbonEl) {
+      // Colour the mic while a session runs, so it is clear the microphone is on.
+      this.ribbonEl.toggleClass("is-active", active);
+      this.ribbonEl.style.color = active ? "var(--interactive-accent)" : "";
+      this.ribbonEl.setAttribute("aria-label", active ? "Stop voice session" : "Start voice session");
+    }
     if (!this.statusBarEl) return;
-    if (!this.session) {
+    if (!active) {
       this.statusBarEl.setText("Talk to Vault: not connected");
       return;
     }
-    this.statusBarEl.setText(`Talk to Vault: in session (mode ${this.mode})`);
+    const activity = this.activityLabel ? ` · ${this.activityLabel}` : "";
+    this.statusBarEl.setText(`Talk to Vault: mode ${this.mode}${activity}`);
   }
 
   private setStatus(status: string): void {
@@ -458,7 +468,14 @@ export default class ObsidianVoicePlugin extends Plugin {
       dispatcher,
       onStatus: (status) => {
         if (this.session !== sessionRef) return;
+        this.activityLabel = null;
         this.setStatus(status);
+        this.updateStatusBar();
+      },
+      onActivity: (_kind, label) => {
+        if (this.session !== sessionRef) return;
+        this.activityLabel = label;
+        this.setStatus(label);
         this.updateStatusBar();
       },
       onTranscript: (speaker, text) => {

@@ -19,6 +19,7 @@ const SILENCE_SYSTEM_MESSAGE =
 
 /** The parts of VoiceAudio that LiveSession uses; tests pass a fake. */
 export interface SessionAudio {
+  setIdleListener?(listener: (() => void) | null): void;
   preparePlayback(): void;
   startCapture(onAudioBase64: (b64: string) => void): Promise<void>;
   enqueuePcm16Base64(b64: string): void;
@@ -26,7 +27,32 @@ export interface SessionAudio {
   stop(): void;
 }
 
+export type ActivityKind = "listening" | "working" | "speaking";
+
+/** What the panel says while a tool runs. */
+export function toolActivityLabel(toolName: string): string {
+  switch (toolName) {
+    case "search_titles":
+    case "search_content":
+    case "read_note":
+    case "get_links":
+      return "Searching notes...";
+    case "propose_edit":
+      return "Preparing the edit...";
+    case "apply_edit":
+      return "Saving the edit...";
+    case "undo_last_edit":
+      return "Undoing...";
+    case "open_note":
+      return "Opening the note...";
+    default:
+      return "Working...";
+  }
+}
+
 export interface LiveSessionOptions {
+  /** Live activity for the panel: listening, a tool running, or speaking. */
+  onActivity?: (kind: ActivityKind, label: string) => void;
   /** For tests: replaces the microphone and speaker. */
   audio?: SessionAudio;
   /** For tests: replaces the WebSocket constructor. */
@@ -104,9 +130,22 @@ export class LiveSession {
   private messageQueue: Promise<void> = Promise.resolve();
   private toolQueue: Promise<void> = Promise.resolve();
 
+  private activity: ActivityKind | null = null;
+
   constructor(options: LiveSessionOptions) {
     this.options = options;
     this.audio = options.audio ?? new VoiceAudio();
+    this.audio.setIdleListener?.(() => {
+      if (this.activity === "speaking") this.setActivity("listening");
+    });
+  }
+
+  private setActivity(kind: ActivityKind, label?: string): void {
+    if (this.stopped) return;
+    const text = label ?? (kind === "listening" ? "Listening" : kind === "speaking" ? "Speaking" : "Working...");
+    if (this.activity === kind && kind !== "working") return;
+    this.activity = kind;
+    this.options.onActivity?.(kind, text);
   }
 
   async start(): Promise<void> {
@@ -250,6 +289,8 @@ export class LiveSession {
       this.reconnecting = false;
       this.reconnectAttempts = 0;
       this.options.onStatus("In session");
+      this.activity = null;
+      this.setActivity("listening");
       this.resetSilenceTimer();
       return;
     }
@@ -269,6 +310,7 @@ export class LiveSession {
         });
         if (this.stopped) return;
         this.options.onStatus("In session");
+        this.setActivity("listening");
         this.resetSilenceTimer();
       } catch (err) {
         this.stop(describeMicError(err));
@@ -295,6 +337,7 @@ export class LiveSession {
     if (sc) {
       if (sc.interrupted === true) {
         this.audio.stopPlayback();
+        this.setActivity("listening");
         this.options.onInterrupted?.();
       }
 
@@ -317,11 +360,13 @@ export class LiveSession {
           const data = part.inlineData?.data;
           if (data) {
             this.audio.enqueuePcm16Base64(data);
+            this.setActivity("speaking");
           }
         }
       }
 
       if (sc.turnComplete) {
+        if (this.activity === "working") this.setActivity("listening");
         this.options.dispatcher.onTurnComplete();
         this.options.onTurnComplete?.();
         if (this.awaitingSilenceReply) {
@@ -363,6 +408,7 @@ export class LiveSession {
         continue;
       }
 
+      this.setActivity("working", toolActivityLabel(fc.name));
       const result = await this.options.dispatcher.call(fc.name, fc.args ?? {});
       if (this.stopped) return;
 
@@ -383,6 +429,8 @@ export class LiveSession {
         toolResponse: { functionResponses },
       });
     }
+    // The model answers next; turnComplete or its speech moves the status on.
+    if (this.activity === "working") this.setActivity("working", "Thinking...");
   }
 
   private resetSilenceTimer(): void {

@@ -110,6 +110,12 @@ export class VoiceAudio {
   private stopped = false;
 
   private pendingSamples: number[] = [];
+  private idleListener: (() => void) | null = null;
+
+  /** Called when queued speech has finished playing or was cut off. */
+  setIdleListener(listener: (() => void) | null): void {
+    this.idleListener = listener;
+  }
 
   preparePlayback(): void {
     if (!this.playCtx) {
@@ -245,6 +251,7 @@ export class VoiceAudio {
     this.activeSources.add(source);
     source.onended = () => {
       this.activeSources.delete(source);
+      if (this.activeSources.size === 0) this.idleListener?.();
     };
     source.start(startAt);
   }
@@ -259,8 +266,10 @@ export class VoiceAudio {
         // Ignore sources that already finished or stopped.
       }
     }
+    const wasPlaying = this.activeSources.size > 0;
     this.activeSources.clear();
     this.nextPlayTime = 0;
+    if (wasPlaying && !this.stopped) this.idleListener?.();
   }
 
   private stopStreamTracks(): void {
