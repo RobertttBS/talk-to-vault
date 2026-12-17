@@ -145,6 +145,16 @@ export class VoiceView extends ItemView {
       text: `Note: ${proposal.name} (${proposal.path})`,
     });
 
+    const { change } = proposal;
+    const changeEl = this.proposalEl.createEl("div", {
+      text: `Removes ${change.removedLines} of ${change.oldLines} lines, adds ${change.addedLines}.`,
+    });
+    if (change.largeDeletion) {
+      changeEl.style.color = "var(--text-error)";
+      changeEl.style.fontWeight = "bold";
+      changeEl.setText(`Warning: this edit deletes ${change.removedLines} of ${change.oldLines} lines. Check it before you confirm.`);
+    }
+
     this.proposalEl.createEl("div", { text: "New content:" });
     const newPre = this.proposalEl.createEl("pre", { text: proposal.newContent });
     newPre.style.whiteSpace = "pre-wrap";

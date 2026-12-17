@@ -26,6 +26,57 @@ interface UndoEntry {
   appliedContent: string;
 }
 
+export interface EditChange {
+  oldLines: number;
+  newLines: number;
+  /** Lines of the old note that no longer appear in the new content. */
+  removedLines: number;
+  /** Lines of the new content that were not in the old note. */
+  addedLines: number;
+  /** True when the edit drops a large part of the note, which often means the rewrite was truncated. */
+  largeDeletion: boolean;
+}
+
+// A rewrite that drops at least this share of the old lines (and at least MIN lines) is flagged.
+const LARGE_DELETION_RATIO = 0.2;
+const LARGE_DELETION_MIN_LINES = 3;
+
+function splitLines(text: string): string[] {
+  if (text === "") return [];
+  const lines = text.split(/\r?\n/);
+  if (lines[lines.length - 1] === "") lines.pop();
+  return lines;
+}
+
+/**
+ * Counts removed and added lines without regard to order (a moved line counts as kept), so a
+ * reordering is not reported as a deletion, but any line that disappears is.
+ */
+export function summarizeChange(oldContent: string, newContent: string): EditChange {
+  const oldLines = splitLines(oldContent);
+  const newLines = splitLines(newContent);
+  const remaining = new Map<string, number>();
+  for (const line of newLines) remaining.set(line, (remaining.get(line) ?? 0) + 1);
+  let removedLines = 0;
+  for (const line of oldLines) {
+    const n = remaining.get(line) ?? 0;
+    if (n > 0) remaining.set(line, n - 1);
+    else removedLines++;
+  }
+  let addedLines = 0;
+  for (const n of remaining.values()) addedLines += n;
+  const largeDeletion =
+    removedLines >= LARGE_DELETION_MIN_LINES &&
+    removedLines >= oldLines.length * LARGE_DELETION_RATIO;
+  return {
+    oldLines: oldLines.length,
+    newLines: newLines.length,
+    removedLines,
+    addedLines,
+    largeDeletion,
+  };
+}
+
 export type ProposeEditResult =
   | {
       proposalId: string;
@@ -33,6 +84,8 @@ export type ProposeEditResult =
       name: string;
       oldContent: string;
       newContent: string;
+      change: EditChange;
+      warning?: string;
     }
   | { error: "excluded" | "not_found" }
   | { error: "ambiguous"; candidates: string[] };
@@ -121,12 +174,19 @@ export class EditSession {
       confirmed: false,
     };
 
+    const change = summarizeChange(oldContent, params.newContent);
     return {
       proposalId,
       path: file.path,
       name,
       oldContent,
       newContent: params.newContent,
+      change,
+      ...(change.largeDeletion
+        ? {
+            warning: `This proposal deletes ${change.removedLines} of ${change.oldLines} lines. Before asking for "confirm", tell the user exactly how many lines it removes. If the user did not ask to delete that much, propose again with the full content.`,
+          }
+        : {}),
     };
   }
 

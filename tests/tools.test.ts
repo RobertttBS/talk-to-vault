@@ -491,3 +491,40 @@ test("11. undo_last_edit refuses to overwrite changes made after the edit", asyn
   assert.equal(fs.readFileSync(targetAbs, "utf8"), original);
   assert.deepEqual(await session.undo_last_edit(), { error: "nothing_to_undo" });
 });
+
+test("12. propose_edit reports removed lines and warns about large deletions", async (t) => {
+  const { io, vaultDir, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  const targetRel = "Notes/會議紀錄 - 韌體週會.md";
+  const longNote = Array.from({ length: 40 }, (_, i) => `- item ${i + 1}`).join("\n") + "\n";
+  fs.writeFileSync(path.join(vaultDir, targetRel), longNote);
+  const session = new EditSession(io, EXCLUDED, BACKUP_DIR);
+
+  // Adding a line at the top removes nothing and carries no warning.
+  const add = await session.propose_edit({ path: targetRel, newContent: `# Summary\n${longNote}` });
+  assert.ok("proposalId" in add);
+  assert.deepEqual(add.change, { oldLines: 40, newLines: 41, removedLines: 0, addedLines: 1, largeDeletion: false });
+  assert.equal(add.warning, undefined);
+
+  // Reordering lines is not a deletion.
+  const reordered = longNote.trimEnd().split("\n").reverse().join("\n") + "\n";
+  const move = await session.propose_edit({ path: targetRel, newContent: reordered });
+  assert.ok("proposalId" in move);
+  assert.equal(move.change.removedLines, 0);
+
+  // A rewrite cut off after 10 lines is flagged.
+  const truncated = longNote.split("\n").slice(0, 10).join("\n") + "\n";
+  const cut = await session.propose_edit({ path: targetRel, newContent: truncated });
+  assert.ok("proposalId" in cut);
+  assert.equal(cut.change.removedLines, 30);
+  assert.equal(cut.change.largeDeletion, true);
+  assert.match(cut.warning ?? "", /deletes 30 of 40 lines/);
+
+  // Removing one line of a 40-line note is reported but not flagged.
+  const oneLess = longNote.replace("- item 7\n", "");
+  const small = await session.propose_edit({ path: targetRel, newContent: oneLess });
+  assert.ok("proposalId" in small);
+  assert.equal(small.change.removedLines, 1);
+  assert.equal(small.change.largeDeletion, false);
+});

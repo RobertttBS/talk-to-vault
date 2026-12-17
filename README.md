@@ -22,6 +22,7 @@ Powered by the Gemini Live API. You bring your own API key. There is no backend 
 ## Edit safety
 
 - An edit is a proposal first. In mode A the side panel shows the new and old content.
+- Each proposal counts the lines it removes. The assistant says the number in both modes, and an edit that deletes a large part of the note is flagged with a warning before you confirm.
 - The note is written only after you say "confirm" (確認 or 确认 also work) on its own. A sentence that only contains the word, such as "don't confirm" or 「我想確認一下」, does not count, and neither does saying it before the proposal exists.
 - Each proposal can be applied once.
 - If the note changed since the proposal was made, the edit is refused.
