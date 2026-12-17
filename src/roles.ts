@@ -1,13 +1,27 @@
 export interface Role {
   id: string;
   name: string;
+  emoji: string;
   rules: string;
   showSubtitles: boolean;
   pauseSeconds: number | null;
 }
 
 export const VAULT_ROLE_ID = "vault";
+export const VAULT_ROLE_EMOJI = "🗂️";
+export const DEFAULT_ROLE_EMOJI = "💬";
 export const MAX_PAUSE_SECONDS = 30;
+
+const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+export function roleDisplayEmoji(emoji?: string | null): string {
+  const trimmed = typeof emoji === "string" ? emoji.trim() : "";
+  if (!trimmed) return DEFAULT_ROLE_EMOJI;
+  for (const { segment } of graphemeSegmenter.segment(trimmed)) {
+    return segment;
+  }
+  return DEFAULT_ROLE_EMOJI;
+}
 
 export function normalizePauseSeconds(value: unknown): number | null {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
@@ -20,6 +34,7 @@ export const TEMPLATE_ROLES: readonly Role[] = [
   {
     id: "template:english-coach",
     name: "English Coach",
+    emoji: "🎓",
     showSubtitles: false,
     pauseSeconds: 2,
     rules: [
@@ -77,6 +92,7 @@ export function sanitizeRoles(value: unknown): Role[] {
       continue;
     }
     const name = typeof r.name === "string" ? r.name : "";
+    const emoji = typeof r.emoji === "string" ? r.emoji.trim() : "";
     const rules = typeof r.rules === "string" ? r.rules : "";
     const showSubtitles = typeof r.showSubtitles === "boolean" ? r.showSubtitles : true;
     const pauseSeconds = normalizePauseSeconds(r.pauseSeconds);
@@ -85,6 +101,7 @@ export function sanitizeRoles(value: unknown): Role[] {
     out.push({
       id: r.id,
       name,
+      emoji,
       rules,
       showSubtitles,
       pauseSeconds,

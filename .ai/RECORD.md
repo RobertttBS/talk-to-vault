@@ -35,6 +35,7 @@ Verification: Not applicable (decision).
 
 ## Recent completed work
 
+- 2026-12-18: Sidebar redesigned as a call panel (`src/view.ts`, new `styles.css`, theme variables only): role pill with per-role emoji, chat bubbles, source chips, proposal card, Start/Stop dock. `styles.css` must ship with releases. Verified: 56/56 tests, build, and screenshots in real Obsidian (test-vault, dark + light, injected state). Not verified: a real Gemini Live session, mobile.
 - Date: 2026-12-18
   Outcome: Fixed the 6 code-review findings on the uncommitted roles work (implemented by Gemini, reviewed by Claude): panel keeps the running session's role, pause seconds capped at 30 and saved on commit, malformed role fields get defaults, subtitle reveal lasts the model turn. Repeat-after-me unlocking an edit is mitigated by a role prompt rule only; the confirmation gate still cannot tell practice speech from a real "confirm".
   Verification: 56/56 tests, build OK, one-off stubbed run of the panel role, reveal and pause-commit logic. Not checked in Obsidian or against the real Gemini Live API.
@@ -140,7 +141,7 @@ Verification: Not applicable (decision).
 
 - TODO: Publish to the community directory.
   Priority: medium.
-  Next action: user checks the secret-storage setting in Obsidian; then GitHub Release `0.1.0` (`main.js`, `manifest.json`), make the repo public, PR to `obsidianmd/obsidian-releases`.
+  Next action: user checks the secret-storage setting in Obsidian; then GitHub Release `0.1.0` (`main.js`, `manifest.json`, `styles.css`), make the repo public, PR to `obsidianmd/obsidian-releases`.
 - TODO: Mobile milestone (M2).
   Priority: high.
   Next action: write `plan-m2.md` for AC-C-5, AC-C-6 and mobile search speed.

@@ -18,11 +18,14 @@ import { testConnection } from "./live/errors.ts";
 import { LiveSession } from "./live/gemini-live.ts";
 import type { VoiceMode } from "./live/prompt.ts";
 import {
+  DEFAULT_ROLE_EMOJI,
   MAX_PAUSE_SECONDS,
   TEMPLATE_ROLES,
+  VAULT_ROLE_EMOJI,
   VAULT_ROLE_ID,
   findRole,
   normalizePauseSeconds,
+  roleDisplayEmoji,
   sanitizeRoles,
 } from "./roles.ts";
 import type { Role } from "./roles.ts";
@@ -358,6 +361,7 @@ class ObsidianVoiceSettingTab extends PluginSettingTab {
             this.plugin.settings.roles.push({
               id: crypto.randomUUID(),
               name: `${tmpl.name} (copy)`,
+              emoji: tmpl.emoji,
               rules: tmpl.rules,
               showSubtitles: tmpl.showSubtitles,
               pauseSeconds: tmpl.pauseSeconds,
@@ -373,6 +377,7 @@ class ObsidianVoiceSettingTab extends PluginSettingTab {
       const info = details.createEl("div");
       info.style.padding = "8px 0";
       info.createEl("div", { text: `Name: ${tmpl.name}` });
+      info.createEl("div", { text: `Icon: ${roleDisplayEmoji(tmpl.emoji)}` });
       info.createEl("div", { text: `Show subtitles: ${tmpl.showSubtitles ? "On" : "Off"}` });
       info.createEl("div", {
         text: `Pause seconds: ${tmpl.pauseSeconds === null ? "Gemini default" : String(tmpl.pauseSeconds)}`,
@@ -393,6 +398,7 @@ class ObsidianVoiceSettingTab extends PluginSettingTab {
           this.plugin.settings.roles.push({
             id: crypto.randomUUID(),
             name: "",
+            emoji: "",
             rules: "",
             showSubtitles: true,
             pauseSeconds: null,
@@ -418,6 +424,19 @@ class ObsidianVoiceSettingTab extends PluginSettingTab {
             await this.plugin.onRolesChanged();
           }),
       );
+
+      new Setting(card)
+        .setName("Icon")
+        .setDesc("An emoji shown in the panel.")
+        .addText((text) =>
+          text
+            .setPlaceholder(DEFAULT_ROLE_EMOJI)
+            .setValue(role.emoji)
+            .onChange(async (value) => {
+              role.emoji = value;
+              await this.plugin.onRolesChanged();
+            }),
+        );
 
       new Setting(card).setName("Rules").addTextArea((area) => {
         area
@@ -766,6 +785,8 @@ export default class ObsidianVoicePlugin extends Plugin {
     cancelEdit: (proposalId) => this.cancelEditFromPanel(proposalId),
     toggleMode: () => this.toggleModeFromPanel(),
     selectRole: (roleId) => void this.selectRoleFromPanel(roleId),
+    manageRoles: () => this.openSettings(),
+    toggleSession: () => void this.toggleSession(),
   };
 
   private setSessionActive(active: boolean): void {
@@ -933,8 +954,12 @@ export default class ObsidianVoicePlugin extends Plugin {
     this.viewState.mode = this.mode;
     this.viewState.sessionActive = true;
     this.viewState.sessionRole = sessionRole
-      ? { id: sessionRole.id, name: sessionRole.name.trim() || "Untitled role" }
-      : { id: VAULT_ROLE_ID, name: "Vault assistant" };
+      ? {
+          id: sessionRole.id,
+          name: sessionRole.name.trim() || "Untitled role",
+          emoji: roleDisplayEmoji(sessionRole.emoji),
+        }
+      : { id: VAULT_ROLE_ID, name: "Vault assistant", emoji: VAULT_ROLE_EMOJI };
     this.viewState.hideAiSubtitles = hideAiSubtitles;
     this.viewState.aiTurnRevealed = false;
     this.viewState.transcripts = [];

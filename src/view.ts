@@ -1,9 +1,16 @@
-import { ItemView, WorkspaceLeaf } from "obsidian";
+import { ItemView, Menu, WorkspaceLeaf, setIcon } from "obsidian";
 import type { EditProposalPreview } from "./live/dispatch.ts";
 import type { VoiceMode } from "./live/prompt.ts";
-import { TEMPLATE_ROLES, VAULT_ROLE_ID } from "./roles.ts";
+import {
+  TEMPLATE_ROLES,
+  VAULT_ROLE_EMOJI,
+  VAULT_ROLE_ID,
+  findRole,
+  roleDisplayEmoji,
+} from "./roles.ts";
 import type { Role } from "./roles.ts";
 import { compactDiff, lineDiff } from "./tools/diff.ts";
+import { basenameNoExt } from "./tools/vault.ts";
 
 /** What the panel's buttons ask the plugin to do. */
 export interface VoiceViewActions {
@@ -11,6 +18,8 @@ export interface VoiceViewActions {
   cancelEdit(proposalId: string): void;
   toggleMode(): void;
   selectRole(roleId: string): void;
+  manageRoles(): void;
+  toggleSession(): void;
 }
 
 /** Shows what changes between two versions of a note: added, removed, and folded unchanged lines. */
@@ -66,7 +75,7 @@ export interface VoiceViewState {
   customRoles: Role[];
   selectedRoleId: string;
   sessionActive: boolean;
-  sessionRole: { id: string; name: string } | null;
+  sessionRole: { id: string; name: string; emoji: string } | null;
   hideAiSubtitles: boolean;
   aiTurnRevealed: boolean;
   transcripts: TranscriptEntry[];
@@ -98,15 +107,27 @@ export function createInitialViewState(
 
 export class VoiceView extends ItemView {
   private readonly state: VoiceViewState;
-  private statusEl: HTMLElement | null = null;
-  private roleSelectEl: HTMLSelectElement | null = null;
-  private modeEl: HTMLElement | null = null;
+  private readonly actions: VoiceViewActions;
+
+  private roleBtnEl: HTMLButtonElement | null = null;
+  private roleAvatarEl: HTMLElement | null = null;
+  private roleNameEl: HTMLElement | null = null;
+  private roleChevronEl: HTMLElement | null = null;
+  private modeBtnEl: HTMLButtonElement | null = null;
+
+  private bodyEl: HTMLElement | null = null;
   private transcriptListEl: HTMLElement | null = null;
   private activeTranscriptTextEl: HTMLElement | null = null;
   private sourcesListEl: HTMLElement | null = null;
+
   private proposalSectionEl: HTMLElement | null = null;
   private proposalEl: HTMLElement | null = null;
-  private readonly actions: VoiceViewActions;
+
+  private dockNoteEl: HTMLElement | null = null;
+  private startBtnEl: HTMLButtonElement | null = null;
+  private activeRowEl: HTMLElement | null = null;
+  private dockStatusEl: HTMLElement | null = null;
+  private lastStartClickAt = 0;
 
   constructor(leaf: WorkspaceLeaf, state: VoiceViewState, actions: VoiceViewActions) {
     super(leaf);
@@ -131,138 +152,240 @@ export class VoiceView extends ItemView {
   }
 
   async onClose(): Promise<void> {
-    this.statusEl = null;
-    this.roleSelectEl = null;
-    this.modeEl = null;
+    this.roleBtnEl = null;
+    this.roleAvatarEl = null;
+    this.roleNameEl = null;
+    this.roleChevronEl = null;
+    this.modeBtnEl = null;
+    this.bodyEl = null;
     this.transcriptListEl = null;
     this.activeTranscriptTextEl = null;
     this.sourcesListEl = null;
     this.proposalSectionEl = null;
     this.proposalEl = null;
+    this.dockNoteEl = null;
+    this.startBtnEl = null;
+    this.activeRowEl = null;
+    this.dockStatusEl = null;
   }
 
   renderAll(): void {
     const root = this.contentEl;
     root.empty();
-    root.style.padding = "12px";
-    root.style.display = "flex";
-    root.style.flexDirection = "column";
-    root.style.gap = "12px";
-    root.style.height = "100%";
-    root.style.overflow = "hidden";
+    root.addClass("ttv-root");
 
-    const header = root.createEl("div");
-    header.style.flex = "0 0 auto";
-    header.createEl("h4", { text: "Talk to Vault" });
-    this.statusEl = header.createEl("div");
-    const roleRow = header.createEl("div");
-    roleRow.style.display = "flex";
-    roleRow.style.alignItems = "center";
-    roleRow.style.gap = "8px";
-    roleRow.style.margin = "4px 0";
-    roleRow.createEl("span", { text: "Role:" });
-    this.roleSelectEl = roleRow.createEl("select");
-    this.roleSelectEl.setAttribute("aria-label", "Role");
-    this.roleSelectEl.addEventListener("change", () => {
-      if (!this.roleSelectEl) return;
-      if (this.state.sessionActive) {
-        this.roleSelectEl.value = this.state.sessionRole?.id ?? this.state.selectedRoleId;
-        return;
-      }
-      this.actions.selectRole(this.roleSelectEl.value);
+    // 1. Top bar
+    const topbar = root.createEl("div", { cls: "ttv-topbar" });
+    this.roleBtnEl = topbar.createEl("button", {
+      cls: "ttv-role-pill",
+      attr: { type: "button", "aria-haspopup": "menu" },
     });
-    this.renderRoleSelect();
+    this.roleAvatarEl = this.roleBtnEl.createEl("span", {
+      cls: "ttv-role-avatar",
+      attr: { "aria-hidden": "true" },
+    });
+    this.roleNameEl = this.roleBtnEl.createEl("span", { cls: "ttv-role-name" });
+    this.roleChevronEl = this.roleBtnEl.createEl("span", {
+      cls: "ttv-role-chevron",
+      attr: { "aria-hidden": "true" },
+    });
+    setIcon(this.roleChevronEl, "chevron-down");
+    this.roleBtnEl.addEventListener("click", () => this.openRoleMenu());
 
-    const modeRow = header.createEl("div");
-    modeRow.style.display = "flex";
-    modeRow.style.alignItems = "center";
-    modeRow.style.gap = "8px";
-    this.modeEl = modeRow.createEl("span");
-    const modeButton = modeRow.createEl("button", { text: "Switch mode" });
-    modeButton.setAttribute("aria-label", "Switch between at screen and away from screen");
-    modeButton.addEventListener("click", () => this.actions.toggleMode());
-    this.updateHeader();
+    this.modeBtnEl = topbar.createEl("button", {
+      cls: "ttv-mode-btn",
+      attr: { type: "button" },
+    });
+    this.modeBtnEl.addEventListener("click", () => this.actions.toggleMode());
 
-    // The proposal sits at the top, and only while there is one, so it is never missed.
-    this.proposalSectionEl = root.createEl("div");
-    this.proposalSectionEl.style.flex = "0 1 auto";
-    this.proposalSectionEl.style.overflowY = "auto";
-    this.proposalSectionEl.style.maxHeight = "50%";
-    this.proposalSectionEl.style.border = "1px solid var(--background-modifier-border)";
-    this.proposalSectionEl.style.borderRadius = "6px";
-    this.proposalSectionEl.style.padding = "8px";
-    this.proposalSectionEl.createEl("h5", { text: "Edit proposal" }).style.marginTop = "0";
-    this.proposalEl = this.proposalSectionEl.createEl("div");
-    this.renderProposal();
+    this.renderRolePill();
+    this.updateModeButton();
 
-    const sourcesSection = root.createEl("details");
-    sourcesSection.style.flex = "0 0 auto";
-    sourcesSection.open = true;
-    sourcesSection.createEl("summary", { text: "Sources" });
-    this.sourcesListEl = sourcesSection.createEl("ul");
+    // 2. Scrollable body
+    this.bodyEl = root.createEl("div", { cls: "ttv-body" });
+    this.transcriptListEl = this.bodyEl.createEl("div", { cls: "ttv-transcripts" });
+    this.sourcesListEl = this.bodyEl.createEl("div", { cls: "ttv-sources" });
+    this.renderTranscripts();
     this.renderSources();
 
-    const transcriptSection = root.createEl("div");
-    transcriptSection.style.flex = "1 1 auto";
-    transcriptSection.style.minHeight = "0";
-    transcriptSection.style.display = "flex";
-    transcriptSection.style.flexDirection = "column";
-    transcriptSection.createEl("h5", { text: "Transcript" }).style.margin = "0 0 6px";
-    this.transcriptListEl = transcriptSection.createEl("div");
-    this.transcriptListEl.style.flex = "1 1 auto";
-    this.transcriptListEl.style.minHeight = "0";
-    this.transcriptListEl.style.overflowY = "auto";
-    this.transcriptListEl.style.display = "flex";
-    this.transcriptListEl.style.flexDirection = "column";
-    this.transcriptListEl.style.gap = "6px";
-    this.renderTranscripts();
+    // 3. Proposal slot
+    this.proposalSectionEl = root.createEl("div", { cls: "ttv-proposal-card" });
+    this.proposalEl = this.proposalSectionEl.createEl("div", { cls: "ttv-proposal-inner" });
+    this.renderProposal();
+
+    // 4. Dock
+    const dockWrap = root.createEl("div", { cls: "ttv-dock-wrap" });
+    this.dockNoteEl = dockWrap.createEl("div", { cls: "ttv-dock-note" });
+    const dockPill = dockWrap.createEl("div", { cls: "ttv-dock-pill" });
+
+    this.startBtnEl = dockPill.createEl("button", {
+      cls: "ttv-start-btn",
+      attr: { type: "button" },
+    });
+    const startIcon = this.startBtnEl.createEl("span", {
+      cls: "ttv-start-icon",
+      attr: { "aria-hidden": "true" },
+    });
+    setIcon(startIcon, "mic");
+    this.startBtnEl.createEl("span", { text: "Start" });
+    this.startBtnEl.addEventListener("click", () => {
+      this.lastStartClickAt = Date.now();
+      this.actions.toggleSession();
+    });
+
+    this.activeRowEl = dockPill.createEl("div", { cls: "ttv-dock-active" });
+    const statusWrap = this.activeRowEl.createEl("div", { cls: "ttv-dock-status-wrap" });
+    statusWrap.createEl("span", { cls: "ttv-dot", attr: { "aria-hidden": "true" } });
+    this.dockStatusEl = statusWrap.createEl("span", { cls: "ttv-dock-status" });
+    const stopBtn = this.activeRowEl.createEl("button", {
+      cls: "ttv-stop-btn",
+      attr: {
+        type: "button",
+        "aria-label": "Stop voice session",
+        title: "Stop voice session",
+      },
+    });
+    setIcon(stopBtn, "square");
+    stopBtn.addEventListener("click", () => {
+      if (Date.now() - this.lastStartClickAt < 500) return;
+      this.actions.toggleSession();
+    });
+
+    this.updateDock();
+    this.scrollTranscript(true);
+  }
+
+  private getDisplayedRole(): { id: string; name: string; emoji: string } {
+    if (this.state.sessionActive && this.state.sessionRole) {
+      return this.state.sessionRole;
+    }
+    const matched = findRole(this.state.selectedRoleId, this.state.customRoles);
+    if (matched) {
+      return {
+        id: matched.id,
+        name: matched.name.trim() || "Untitled role",
+        emoji: roleDisplayEmoji(matched.emoji),
+      };
+    }
+    return {
+      id: VAULT_ROLE_ID,
+      name: "Vault assistant",
+      emoji: VAULT_ROLE_EMOJI,
+    };
+  }
+
+  private openRoleMenu(): void {
+    if (this.state.sessionActive || !this.roleBtnEl) return;
+    const menu = new Menu();
+    if (typeof menu.setUseNativeMenu === "function") {
+      menu.setUseNativeMenu(false);
+    }
+    const selectedId = this.getDisplayedRole().id;
+
+    menu.addItem((item) =>
+      item
+        .setTitle(`${VAULT_ROLE_EMOJI}  Vault assistant`)
+        .setChecked(selectedId === VAULT_ROLE_ID)
+        .onClick(() => this.actions.selectRole(VAULT_ROLE_ID)),
+    );
+
+    for (const tmpl of TEMPLATE_ROLES) {
+      menu.addItem((item) =>
+        item
+          .setTitle(`${roleDisplayEmoji(tmpl.emoji)}  ${tmpl.name}`)
+          .setChecked(selectedId === tmpl.id)
+          .onClick(() => this.actions.selectRole(tmpl.id)),
+      );
+    }
+
+    for (const role of this.state.customRoles) {
+      const name = role.name.trim() || "Untitled role";
+      menu.addItem((item) =>
+        item
+          .setTitle(`${roleDisplayEmoji(role.emoji)}  ${name}`)
+          .setChecked(selectedId === role.id)
+          .onClick(() => this.actions.selectRole(role.id)),
+      );
+    }
+
+    menu.addSeparator();
+    menu.addItem((item) =>
+      item.setTitle("Manage roles…").onClick(() => this.actions.manageRoles()),
+    );
+
+    const rect = this.roleBtnEl.getBoundingClientRect();
+    menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 }, this.roleBtnEl.ownerDocument);
+  }
+
+  private renderRolePill(): void {
+    const role = this.getDisplayedRole();
+    if (this.roleAvatarEl) {
+      this.roleAvatarEl.setText(role.emoji);
+    }
+    if (this.roleNameEl) {
+      this.roleNameEl.setText(role.name);
+    }
+    if (this.roleBtnEl) {
+      this.roleBtnEl.disabled = this.state.sessionActive;
+      this.roleBtnEl.setAttribute("title", role.name);
+      this.roleBtnEl.setAttribute("aria-label", `Role: ${role.name}`);
+    }
+    if (this.roleChevronEl) {
+      this.roleChevronEl.hidden = this.state.sessionActive;
+    }
+  }
+
+  private updateModeButton(): void {
+    if (!this.modeBtnEl) return;
+    const isA = this.state.mode === "A";
+    this.modeBtnEl.empty();
+    setIcon(this.modeBtnEl, isA ? "monitor" : "headphones");
+    const label = isA
+      ? "Mode A (at screen) — click to switch to Mode B"
+      : "Mode B (away from screen) — click to switch to Mode A";
+    this.modeBtnEl.setAttribute("aria-label", label);
+    this.modeBtnEl.setAttribute("title", label);
+  }
+
+  private updateDock(): void {
+    const wasAtBottom = this.isTranscriptAtBottom();
+    const active = this.state.sessionActive;
+    const trimmed = this.state.status.trim();
+    if (this.dockNoteEl) {
+      const showNote = !active && trimmed.length > 0 && trimmed !== "Not connected";
+      this.dockNoteEl.hidden = !showNote;
+      this.dockNoteEl.setText(showNote ? trimmed : "");
+    }
+    if (this.startBtnEl) {
+      this.startBtnEl.hidden = active;
+    }
+    if (this.activeRowEl) {
+      this.activeRowEl.hidden = !active;
+    }
+    if (this.dockStatusEl) {
+      this.dockStatusEl.setText(this.state.status);
+      this.dockStatusEl.setAttribute("title", this.state.status);
+    }
+    this.scrollTranscript(wasAtBottom);
   }
 
   /** Keeps the newest line in view, unless the user has scrolled up to read. */
   private scrollTranscript(wasAtBottom: boolean): void {
-    const el = this.transcriptListEl;
+    const el = this.bodyEl;
     if (el && wasAtBottom) el.scrollTop = el.scrollHeight;
   }
 
   private isTranscriptAtBottom(): boolean {
-    const el = this.transcriptListEl;
+    const el = this.bodyEl;
     if (!el) return false;
     return el.scrollHeight - el.scrollTop - el.clientHeight < 40;
   }
 
-  private renderRoleSelect(): void {
-    if (!this.roleSelectEl) return;
-    this.roleSelectEl.empty();
-
-    const activeRole = this.state.sessionActive ? this.state.sessionRole : null;
-    const optionIds = new Set<string>();
-    const addOption = (id: string, label: string) => {
-      optionIds.add(id);
-      this.roleSelectEl!.createEl("option", { value: id, text: label });
-    };
-
-    addOption(VAULT_ROLE_ID, "Vault assistant");
-    for (const tmpl of TEMPLATE_ROLES) {
-      addOption(tmpl.id, tmpl.name);
-    }
-    for (const role of this.state.customRoles) {
-      const label =
-        activeRole && activeRole.id === role.id
-          ? activeRole.name
-          : role.name.trim() || "Untitled role";
-      addOption(role.id, label);
-    }
-    if (activeRole && !optionIds.has(activeRole.id)) {
-      addOption(activeRole.id, activeRole.name);
-    }
-
-    const targetId = activeRole ? activeRole.id : this.state.selectedRoleId;
-    this.roleSelectEl.value = optionIds.has(targetId) ? targetId : VAULT_ROLE_ID;
-    this.roleSelectEl.disabled = this.state.sessionActive;
-  }
-
   refreshRoles(): void {
-    this.renderRoleSelect();
+    this.renderRolePill();
+    if (this.state.transcripts.length === 0) {
+      this.renderTranscripts();
+    }
   }
 
   setSessionActive(active: boolean): void {
@@ -270,69 +393,90 @@ export class VoiceView extends ItemView {
     if (!active) {
       this.state.sessionRole = null;
     }
-    this.renderRoleSelect();
-  }
-
-  private updateHeader(): void {
-    if (this.statusEl) {
-      this.statusEl.setText(`Status: ${this.state.status}`);
+    this.renderRolePill();
+    if (this.state.transcripts.length === 0) {
+      this.renderTranscripts();
     }
-    if (this.modeEl) {
-      const modeLabel =
-        this.state.mode === "A" ? "Mode A (at screen)" : "Mode B (away from screen)";
-      this.modeEl.setText(`Mode: ${modeLabel}`);
-    }
+    this.updateDock();
   }
 
   private renderSources(): void {
     if (!this.sourcesListEl) return;
     this.sourcesListEl.empty();
-    if (this.state.sources.length === 0) {
-      this.sourcesListEl.createEl("li", { text: "(none)" });
-      return;
-    }
+    const hasSources = this.state.sources.length > 0;
+    this.sourcesListEl.hidden = !hasSources;
+    if (!hasSources) return;
+
+    const baseCounts = new Map<string, number>();
     for (const notePath of this.state.sources) {
-      const li = this.sourcesListEl.createEl("li");
-      const link = li.createEl("a", {
-        text: notePath,
-        href: "#",
+      const base = basenameNoExt(notePath);
+      baseCounts.set(base, (baseCounts.get(base) ?? 0) + 1);
+    }
+
+    for (const notePath of this.state.sources) {
+      const base = basenameNoExt(notePath);
+      const label =
+        (baseCounts.get(base) ?? 0) > 1
+          ? (notePath.endsWith(".md") ? notePath.slice(0, -3) : notePath)
+          : base;
+      const chip = this.sourcesListEl.createEl("button", {
+        cls: "ttv-source-chip",
+        attr: { type: "button", title: notePath },
       });
-      link.addEventListener("click", (evt) => {
-        evt.preventDefault();
+      const iconEl = chip.createEl("span", {
+        cls: "ttv-source-icon",
+        attr: { "aria-hidden": "true" },
+      });
+      setIcon(iconEl, "file-text");
+      chip.createEl("span", {
+        text: label,
+        cls: "ttv-source-label",
+      });
+      chip.addEventListener("click", () => {
         void this.app.workspace.openLinkText(notePath, "", false);
       });
     }
   }
 
   private renderProposal(): void {
-    if (!this.proposalEl) return;
+    if (!this.proposalEl || !this.proposalSectionEl) return;
     this.proposalEl.empty();
     const proposal = this.state.proposal;
-    if (this.proposalSectionEl) {
-      this.proposalSectionEl.style.display = proposal ? "" : "none";
-    }
+    this.proposalSectionEl.hidden = !proposal;
     if (!proposal) return;
 
-    this.proposalEl.createEl("div", {
-      text: `Note: ${proposal.name} (${proposal.path})`,
-    });
+    const headerEl = this.proposalEl.createEl("div", { cls: "ttv-proposal-header" });
+    headerEl.createEl("div", { text: proposal.name, cls: "ttv-proposal-name" });
+    headerEl.createEl("div", { text: proposal.path, cls: "ttv-proposal-path" });
 
     const { change } = proposal;
-    const changeEl = this.proposalEl.createEl("div", {
-      text: `Removes ${change.removedLines} of ${change.oldLines} lines, adds ${change.addedLines}.`,
+    this.proposalEl.createEl("div", {
+      cls: change.largeDeletion
+        ? "ttv-proposal-summary ttv-proposal-warning"
+        : "ttv-proposal-summary",
+      text: change.largeDeletion
+        ? `Warning: this edit deletes ${change.removedLines} of ${change.oldLines} lines. Check it before you confirm.`
+        : `Removes ${change.removedLines} of ${change.oldLines} lines, adds ${change.addedLines}.`,
     });
-    if (change.largeDeletion) {
-      changeEl.style.color = "var(--text-error)";
-      changeEl.style.fontWeight = "bold";
-      changeEl.setText(`Warning: this edit deletes ${change.removedLines} of ${change.oldLines} lines. Check it before you confirm.`);
-    }
 
-    const buttons = this.proposalEl.createEl("div");
-    buttons.style.display = "flex";
-    buttons.style.gap = "8px";
-    buttons.style.margin = "8px 0";
-    const confirmButton = buttons.createEl("button", { text: "Confirm and save", cls: "mod-cta" });
-    const cancelButton = buttons.createEl("button", { text: "Cancel" });
+    const diffWrap = this.proposalEl.createEl("div", { cls: "ttv-proposal-diff" });
+    renderDiff(diffWrap, proposal.oldContent, proposal.newContent);
+
+    const full = this.proposalEl.createEl("details", { cls: "ttv-proposal-details" });
+    full.createEl("summary", { text: "Show the whole new note" });
+    full.createEl("pre", { text: proposal.newContent, cls: "ttv-proposal-full" });
+
+    const actionsEl = this.proposalEl.createEl("div", { cls: "ttv-proposal-actions" });
+    const cancelButton = actionsEl.createEl("button", {
+      text: "Cancel",
+      cls: "ttv-btn-cancel",
+      attr: { type: "button" },
+    });
+    const confirmButton = actionsEl.createEl("button", {
+      text: "Confirm and save",
+      cls: "ttv-btn-confirm",
+      attr: { type: "button" },
+    });
     const id = proposal.proposalId;
     confirmButton.addEventListener("click", () => {
       confirmButton.disabled = true;
@@ -344,16 +488,6 @@ export class VoiceView extends ItemView {
       cancelButton.disabled = true;
       this.actions.cancelEdit(id);
     });
-
-    renderDiff(this.proposalEl, proposal.oldContent, proposal.newContent);
-
-    const full = this.proposalEl.createEl("details");
-    full.createEl("summary", { text: "Show the whole new note" });
-    const newPre = full.createEl("pre", { text: proposal.newContent });
-    newPre.style.whiteSpace = "pre-wrap";
-    newPre.style.padding = "8px";
-    newPre.style.border = "1px solid var(--background-modifier-border)";
-    newPre.style.borderRadius = "4px";
   }
 
   private renderTranscripts(): void {
@@ -362,10 +496,23 @@ export class VoiceView extends ItemView {
     this.activeTranscriptTextEl = null;
 
     if (this.state.transcripts.length === 0) {
-      this.transcriptListEl.createEl("div", { text: "(no conversation yet)" });
+      this.transcriptListEl.addClass("ttv-is-empty");
+      const role = this.getDisplayedRole();
+      const emptyEl = this.transcriptListEl.createEl("div", { cls: "ttv-empty" });
+      emptyEl.createEl("div", {
+        text: role.emoji,
+        cls: "ttv-empty-avatar",
+        attr: { "aria-hidden": "true" },
+      });
+      emptyEl.createEl("div", { text: role.name, cls: "ttv-empty-name" });
+      emptyEl.createEl("div", {
+        text: role.id === VAULT_ROLE_ID ? "Ask me anything in your notes" : "Ready when you are",
+        cls: "ttv-empty-tagline",
+      });
       return;
     }
 
+    this.transcriptListEl.removeClass("ttv-is-empty");
     this.state.transcripts.forEach((entry, idx) => {
       const row = this.createTranscriptRow(entry);
       if (
@@ -382,23 +529,30 @@ export class VoiceView extends ItemView {
     entry: TranscriptEntry,
   ): { rowEl: HTMLElement; textEl: HTMLElement } {
     const container = this.transcriptListEl!;
-    const rowEl = container.createEl("div");
-    const label = entry.speaker === "user" ? "You: " : "AI: ";
-    rowEl.createEl("strong", { text: label });
+    const rowEl = container.createEl("div", {
+      cls: `ttv-bubble ${entry.speaker === "user" ? "ttv-bubble-user" : "ttv-bubble-ai"}`,
+    });
+    rowEl.createEl("span", {
+      cls: "ttv-sr-only",
+      text: entry.speaker === "user" ? "You: " : "AI: ",
+    });
     const hidden =
       entry.speaker === "ai" && this.state.hideAiSubtitles && !entry.revealed;
     const textEl = rowEl.createEl("span", {
-      text: hidden ? "(subtitle hidden)" : entry.text,
+      text: hidden ? "Subtitle hidden" : entry.text,
     });
     if (hidden) {
-      textEl.style.color = "var(--text-muted)";
-      const showBtn = rowEl.createEl("button", { text: "Show" });
-      showBtn.style.marginLeft = "8px";
+      textEl.addClass("ttv-subtitle-hidden");
+      const showBtn = rowEl.createEl("button", {
+        text: "Show",
+        cls: "ttv-show-btn",
+        attr: { type: "button" },
+      });
       showBtn.addEventListener("click", () => {
         entry.revealed = true;
         this.state.aiTurnRevealed = true;
         textEl.setText(entry.text);
-        textEl.style.color = "";
+        textEl.removeClass("ttv-subtitle-hidden");
         showBtn.remove();
       });
     }
@@ -407,12 +561,12 @@ export class VoiceView extends ItemView {
 
   setStatus(status: string): void {
     this.state.status = status;
-    this.updateHeader();
+    this.updateDock();
   }
 
   setMode(mode: VoiceMode): void {
     this.state.mode = mode;
-    this.updateHeader();
+    this.updateModeButton();
   }
 
   appendTranscript(speaker: "user" | "ai", chunk: string): void {
@@ -441,6 +595,7 @@ export class VoiceView extends ItemView {
 
     if (this.state.transcripts.length === 0 && this.transcriptListEl) {
       this.transcriptListEl.empty();
+      this.transcriptListEl.removeClass("ttv-is-empty");
     }
 
     const entry: TranscriptEntry = {
@@ -452,6 +607,7 @@ export class VoiceView extends ItemView {
     this.state.openTurnSpeaker = speaker;
     if (this.transcriptListEl) {
       const row = this.createTranscriptRow(entry);
+      row.rowEl.addClass("ttv-bubble-enter");
       this.activeTranscriptTextEl = row.textEl;
     }
   }
@@ -463,13 +619,17 @@ export class VoiceView extends ItemView {
   }
 
   setSources(paths: string[]): void {
+    const wasAtBottom = this.isTranscriptAtBottom();
     this.state.sources = [...paths];
     this.renderSources();
+    this.scrollTranscript(wasAtBottom);
   }
 
   setProposal(proposal: EditProposalPreview | null): void {
+    const wasAtBottom = this.isTranscriptAtBottom();
     this.state.proposal = proposal;
     this.renderProposal();
+    this.scrollTranscript(wasAtBottom);
   }
 
   resetForNewSession(mode: VoiceMode, hideAiSubtitles = false): void {

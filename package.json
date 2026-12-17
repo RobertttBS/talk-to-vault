@@ -8,7 +8,7 @@
   "scripts": {
     "test": "node --test \"tests/**/*.test.ts\"",
     "build": "tsc --noEmit && node esbuild.config.mjs production",
-    "link": "node -e \"const fs=require('node:fs'),p=require('node:path');const dir='test-vault/.obsidian/plugins/talk-to-vault';fs.mkdirSync(dir,{recursive:true});for(const f of ['main.js','manifest.json']){const dst=p.join(dir,f);try{fs.unlinkSync(dst)}catch{}fs.symlinkSync('../../../../'+f,dst);}fs.writeFileSync('test-vault/.obsidian/community-plugins.json',JSON.stringify(['talk-to-vault'],null,2)+'\\n');\""
+    "link": "node -e \"const fs=require('node:fs'),p=require('node:path');const dir='test-vault/.obsidian/plugins/talk-to-vault';fs.mkdirSync(dir,{recursive:true});for(const f of ['main.js','manifest.json','styles.css']){const dst=p.join(dir,f);try{fs.unlinkSync(dst)}catch{}fs.symlinkSync('../../../../'+f,dst);}fs.writeFileSync('test-vault/.obsidian/community-plugins.json',JSON.stringify(['talk-to-vault'],null,2)+'\\n');\""
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

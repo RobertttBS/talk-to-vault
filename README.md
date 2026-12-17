@@ -15,13 +15,13 @@ Powered by the Gemini Live API. You bring your own API key. There is no backend 
 - **Works away from the screen.** Two modes:
   - **Mode A (at screen):** sources and edit proposals are shown in the side panel.
   - **Mode B (away from screen):** it only says note names, and it reads a short summary of an edit instead of the full text.
-  - Say "I'm leaving the screen" to switch to mode B, and "I'm back" to switch to mode A, or press **Switch mode** in the side panel.
+  - Say "I'm leaving the screen" to switch to mode B, and "I'm back" to switch to mode A, or press the mode icon at the top right of the side panel.
 - **Keeps private folders private.** Notes in excluded folders are never searched, read, edited, or sent.
 - **Handles mixed languages.** It answers in the language you speak, including Chinese mixed with English. Note names and terms are kept as written.
 
 ## Roles
 
-Use the **Role** dropdown in the side panel to choose who you are talking to before starting a session (the selector is locked while a session is running):
+Use the **Role** menu at the top of the side panel to choose who you are talking to before starting a session (the selector is locked while a session is running):
 
 - **Vault assistant** (default): answers strictly from your vault in the language you speak.
 - **English Coach** (built-in read-only template): conversational English coach that speaks English, corrects key mistakes, hides AI subtitles by default (with a per-row **Show** button), and uses a 2-second pause timeout.
@@ -49,7 +49,7 @@ Use the **Role** dropdown in the side panel to choose who you are talking to bef
 
 Talk to Vault is not in the Community plugins directory yet. To install it manually:
 
-1. Download `main.js` and `manifest.json` from the latest release.
+1. Download `main.js`, `manifest.json`, and `styles.css` from the latest release.
 2. Put them in `<your vault>/.obsidian/plugins/talk-to-vault/`.
 3. Reload Obsidian, and enable **Talk to Vault** in **Settings → Community plugins**.
 
@@ -66,7 +66,7 @@ Open **Settings → Talk to Vault**:
 
 ## Usage
 
-1. Click the microphone icon in the left ribbon, or run **Talk to Vault: Start or stop voice session** from the command palette.
+1. Press **Start** in the side panel, click the microphone icon in the left ribbon, or run **Talk to Vault: Start or stop voice session** from the command palette.
 2. Talk. The side panel and the status bar show what it is doing right now ("Listening", "Searching notes...", "Thinking...", "Speaking"), and the mic icon is coloured while the microphone is on. The panel also shows the mode, the sources, any edit proposal, and the transcript.
 3. To stop, click the icon again, run the command again, or say goodbye.
 
@@ -109,7 +109,7 @@ Other details:
 npm install
 npm test        # node --test on tests/*.test.ts
 npm run build   # type check and bundle src/ into main.js
-npm run link    # symlink main.js and manifest.json into test-vault/
+npm run link    # symlink main.js, manifest.json, and styles.css into test-vault/
 ```
 
 Open `test-vault/` in Obsidian to try the plugin. `acceptance-m1.md` lists the manual acceptance cases.
