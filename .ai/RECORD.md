@@ -35,6 +35,10 @@ Verification: Not applicable (decision).
 
 ## Recent completed work
 
+- Date: 2026-12-18
+  Outcome: Fixed the 10 code-review findings on branch `claude/project-thread-6526i8` (implemented by Gemini, reviewed by Claude): excluded folders commit on blur/close, apply_edit race recheck, 700 ms settle before a spoken confirmation is used, undo respects exclusions and skips blocked entries, reconnect queues non-audio messages and keeps the current mode. Test vault copy now skips local backups.
+  Verification: 49/49 tests, build OK. Not checked in Obsidian (settings blur/close, real goAway handover, spoken confirm latency).
+
 - Date: 2026-12-17
   Outcome: Pre-publish hardening by Claude (user: "全部做"). API key moved to `app.secretStorage` through `SecretComponent`; `data.json` keeps only the secret ID (`apiKeySecret`). A legacy plain `apiKey` is moved to secret `talk-to-vault-gemini-api-key` on load. `minAppVersion` 1.11.4. Tool-call `console.log` removed. "Obsidian" dropped from the manifest description. `isDesktopOnly: true` until M2. README updated.
   Verification: tsc, 18/18 tests, build OK. User checked in Obsidian: secret picker shows the migrated secret, `data.json` has no key, session connects.

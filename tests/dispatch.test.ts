@@ -393,3 +393,139 @@ test("13. Confirm and Cancel buttons in the panel save or withdraw the proposal"
     error: "proposal_not_found",
   });
 });
+
+test("14. apply_edit waits for confirmSettleMs so trailing transcription cancels partial Confirm; confirmFromPanel does not wait", async (t) => {
+  const { io, vaultDir, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  const targetRel = "Notes/會議紀錄 - 韌體週會.md";
+  const targetAbs = path.join(vaultDir, targetRel);
+  const original = fs.readFileSync(targetAbs, "utf8");
+  const fake = createFakeHost();
+  const dispatcher = new ToolDispatcher(io, EXCLUDED, BACKUP_DIR, fake.host);
+  dispatcher.confirmSettleMs = 80;
+
+  const proposed = (await dispatcher.call("propose_edit", {
+    path: targetRel,
+    newContent: "OVERRIDDEN\n",
+  })) as { proposalId: string };
+
+  dispatcher.onInputTranscription("Confirm");
+  const applyPromise = dispatcher.call("apply_edit", { proposalId: proposed.proposalId });
+  await new Promise((r) => setTimeout(r, 15));
+  dispatcher.onInputTranscription(" that the date is right");
+
+  assert.deepEqual(await applyPromise, { error: "not_confirmed" });
+  assert.equal(fs.readFileSync(targetAbs, "utf8"), original);
+
+  // Panel Confirm does not wait for confirmSettleMs.
+  dispatcher.confirmSettleMs = 5_000;
+  dispatcher.onInputTranscription("hmm");
+  const t0 = Date.now();
+  const panelRes = (await dispatcher.confirmFromPanel(proposed.proposalId)) as { ok?: boolean };
+  const elapsed = Date.now() - t0;
+  assert.equal(panelRes.ok, true);
+  assert.ok(elapsed < 500, `confirmFromPanel waited ${elapsed}ms`);
+  assert.equal(fs.readFileSync(targetAbs, "utf8"), "OVERRIDDEN\n");
+});
+
+test("15. failed or throwing propose_edit clears the panel proposal", async (t) => {
+  const { io, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  let shouldThrow = false;
+  const wrappedIo = Object.assign(Object.create(io), {
+    read: async (p: string) => {
+      if (shouldThrow) throw new Error("disk error");
+      return io.read(p);
+    },
+  });
+
+  const fake = createFakeHost();
+  const dispatcher = new ToolDispatcher(wrappedIo, EXCLUDED, BACKUP_DIR, fake.host);
+
+  const p1 = (await dispatcher.call("propose_edit", {
+    path: "Notes/會議紀錄 - 韌體週會.md",
+    newContent: "v1\n",
+  })) as { proposalId?: string };
+  assert.ok(p1.proposalId);
+  assert.ok(fake.proposals.at(-1) !== null);
+
+  const notFound = await dispatcher.call("propose_edit", {
+    path: "Notes/DoesNotExist.md",
+    newContent: "v2\n",
+  });
+  assert.deepEqual(notFound, { error: "not_found" });
+  assert.equal(fake.proposals.at(-1), null);
+
+  const p2 = (await dispatcher.call("propose_edit", {
+    path: "Notes/會議紀錄 - 韌體週會.md",
+    newContent: "v3\n",
+  })) as { proposalId?: string };
+  assert.ok(p2.proposalId);
+  assert.ok(fake.proposals.at(-1) !== null);
+
+  shouldThrow = true;
+  const threw = (await dispatcher.call("propose_edit", {
+    path: "Notes/會議紀錄 - 韌體週會.md",
+    newContent: "v4\n",
+  })) as { error?: string };
+  assert.match(threw.error ?? "", /disk error/);
+  assert.equal(fake.proposals.at(-1), null);
+});
+
+test("16. confirmFromPanel does not clear the panel again on proposal_already_used", async (t) => {
+  const { io, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  const targetRel = "Notes/會議紀錄 - 韌體週會.md";
+  let pauseRead = false;
+  let waiters = 0;
+  let firstStarted!: () => void;
+  const firstPromise = new Promise<void>((r) => {
+    firstStarted = r;
+  });
+  let bothReady!: () => void;
+  const readyPromise = new Promise<void>((r) => {
+    bothReady = r;
+  });
+  let releaseReads!: () => void;
+  const released = new Promise<void>((r) => {
+    releaseReads = r;
+  });
+
+  const slowIo = Object.assign(Object.create(io), {
+    read: async (p: string) => {
+      if (pauseRead && p === targetRel) {
+        waiters++;
+        if (waiters === 1) firstStarted();
+        if (waiters === 2) bothReady();
+        await released;
+      }
+      return io.read(p);
+    },
+  });
+
+  const fake = createFakeHost();
+  const dispatcher = new ToolDispatcher(slowIo, EXCLUDED, BACKUP_DIR, fake.host);
+  dispatcher.confirmSettleMs = 0;
+
+  const proposed = (await dispatcher.call("propose_edit", {
+    path: targetRel,
+    newContent: "RACED\n",
+  })) as { proposalId: string };
+  dispatcher.onInputTranscription("Confirm");
+
+  pauseRead = true;
+  const voiceApply = dispatcher.call("apply_edit", { proposalId: proposed.proposalId });
+  await firstPromise;
+  const panelConfirm = dispatcher.confirmFromPanel(proposed.proposalId);
+  await readyPromise;
+  releaseReads();
+
+  const [voiceRes, panelRes] = await Promise.all([voiceApply, panelConfirm]);
+  assert.ok("ok" in voiceRes && voiceRes.ok);
+  assert.deepEqual(panelRes, { error: "proposal_already_used" });
+  // Only one null from the winning apply_edit, not a second clear from confirmFromPanel.
+  assert.equal(fake.proposals.filter((p) => p === null).length, 1);
+});

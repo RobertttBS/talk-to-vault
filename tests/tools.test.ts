@@ -561,3 +561,162 @@ test("13. search_titles uses cached metadata instead of reading every note", asy
   assert.equal(diskReads, 0);
   assert.ok(cachedReads > 0);
 });
+
+test("14. cancel during in-flight apply_edit does not write", async (t) => {
+  const { io, vaultDir, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  const targetRel = "Notes/會議紀錄 - 韌體週會.md";
+  const targetAbs = path.join(vaultDir, targetRel);
+  const original = fs.readFileSync(targetAbs, "utf8");
+
+  let pauseRead = false;
+  let releaseRead!: () => void;
+  const readPaused = new Promise<void>((resolve) => {
+    releaseRead = resolve;
+  });
+  let inFlight!: () => void;
+  const readStarted = new Promise<void>((resolve) => {
+    inFlight = resolve;
+  });
+
+  const slowIo = Object.assign(Object.create(io), {
+    read: async (p: string) => {
+      if (pauseRead && p === targetRel) {
+        inFlight();
+        await readPaused;
+      }
+      return io.read(p);
+    },
+  });
+
+  const session = new EditSession(slowIo, EXCLUDED, BACKUP_DIR);
+  const prop = await session.propose_edit({ path: targetRel, newContent: "SHOULD NOT WRITE\n" });
+  assert.ok("proposalId" in prop);
+  session.onUserTranscript("確認");
+
+  pauseRead = true;
+  const applyPromise = session.apply_edit({ proposalId: prop.proposalId });
+  await readStarted;
+  assert.equal(session.cancelProposal(prop.proposalId), true);
+  releaseRead();
+
+  assert.deepEqual(await applyPromise, { error: "proposal_not_found" });
+  assert.equal(fs.readFileSync(targetAbs, "utf8"), original);
+});
+
+test("15. two concurrent apply_edit calls write once", async (t) => {
+  const { io, vaultDir, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  const targetRel = "Notes/會議紀錄 - 韌體週會.md";
+  const targetAbs = path.join(vaultDir, targetRel);
+
+  let pauseRead = false;
+  let writeCount = 0;
+  let waiters = 0;
+  let bothStarted!: () => void;
+  const bothReady = new Promise<void>((resolve) => {
+    bothStarted = resolve;
+  });
+  let releaseReads!: () => void;
+  const readsReleased = new Promise<void>((resolve) => {
+    releaseReads = resolve;
+  });
+
+  const slowIo = Object.assign(Object.create(io), {
+    read: async (p: string) => {
+      if (pauseRead && p === targetRel) {
+        waiters++;
+        if (waiters === 2) bothStarted();
+        await readsReleased;
+      }
+      return io.read(p);
+    },
+    write: async (p: string, data: string) => {
+      if (p === targetRel) writeCount++;
+      return io.write(p, data);
+    },
+  });
+
+  const session = new EditSession(slowIo, EXCLUDED, BACKUP_DIR);
+  const prop = await session.propose_edit({ path: targetRel, newContent: "ONCE\n" });
+  assert.ok("proposalId" in prop);
+  session.onUserTranscript("確認");
+
+  pauseRead = true;
+  const p1 = session.apply_edit({ proposalId: prop.proposalId });
+  const p2 = session.apply_edit({ proposalId: prop.proposalId });
+  await bothReady;
+  releaseReads();
+
+  const results = await Promise.all([p1, p2]);
+  const oks = results.filter((r) => "ok" in r && r.ok);
+  const usedErrors = results.filter((r) => "error" in r && r.error === "proposal_already_used");
+  assert.equal(oks.length, 1);
+  assert.equal(usedErrors.length, 1);
+  assert.equal(writeCount, 1);
+  assert.equal(fs.readFileSync(targetAbs, "utf8"), "ONCE\n");
+});
+
+test("16. undo_last_edit refuses when the note folder is excluded", async (t) => {
+  const { io, vaultDir, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  const targetRel = "Notes/會議紀錄 - 韌體週會.md";
+  const targetAbs = path.join(vaultDir, targetRel);
+  let excluded: string[] = [];
+  const session = new EditSession(io, () => excluded, BACKUP_DIR);
+
+  const prop = await session.propose_edit({ path: targetRel, newContent: "EDITED\n" });
+  assert.ok("proposalId" in prop);
+  session.onUserTranscript("確認");
+  const applied = await session.apply_edit({ proposalId: prop.proposalId });
+  assert.ok("ok" in applied && applied.ok);
+
+  excluded = ["Notes"];
+  assert.deepEqual(await session.undo_last_edit(), { error: "excluded" });
+  assert.equal(fs.readFileSync(targetAbs, "utf8"), "EDITED\n");
+});
+
+test("17. undo_last_edit skips a blocked top entry, undoes an older entry, and still undoes the blocked entry once reverted", async (t) => {
+  const { io, vaultDir, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  const noteA = "Notes/咖啡沖煮參數.md";
+  const noteB = "Notes/會議紀錄 - 韌體週會.md";
+  const absA = path.join(vaultDir, noteA);
+  const absB = path.join(vaultDir, noteB);
+  const origA = fs.readFileSync(absA, "utf8");
+  const origB = fs.readFileSync(absB, "utf8");
+
+  const session = new EditSession(io, EXCLUDED, BACKUP_DIR);
+  const applyNote = async (notePath: string, content: string) => {
+    const prop = await session.propose_edit({ path: notePath, newContent: content });
+    assert.ok("proposalId" in prop);
+    session.onUserTranscript("確認");
+    const res = await session.apply_edit({ proposalId: prop.proposalId });
+    assert.ok("ok" in res && res.ok);
+  };
+
+  await applyNote(noteA, "A edited\n");
+  await applyNote(noteB, "B edited\n");
+
+  // User edits note B externally, blocking the top undo entry.
+  fs.writeFileSync(absB, "B user edit\n");
+  assert.deepEqual(await session.undo_last_edit(), { error: "content_changed" });
+
+  // Second undo skips blocked B and restores A.
+  assert.deepEqual(await session.undo_last_edit(), { ok: true, path: noteA });
+  assert.equal(fs.readFileSync(absA, "utf8"), origA);
+  assert.equal(fs.readFileSync(absB, "utf8"), "B user edit\n");
+
+  // With A gone and B still blocked, nothing else can undo.
+  assert.deepEqual(await session.undo_last_edit(), { error: "nothing_to_undo" });
+
+  // Once the user reverts their change to B, the blocked entry can undo again.
+  fs.writeFileSync(absB, "B edited\n");
+  assert.deepEqual(await session.undo_last_edit(), { ok: true, path: noteB });
+  assert.equal(fs.readFileSync(absB, "utf8"), origB);
+  assert.deepEqual(await session.undo_last_edit(), { error: "nothing_to_undo" });
+});

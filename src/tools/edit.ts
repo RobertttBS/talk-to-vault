@@ -26,6 +26,7 @@ interface UndoEntry {
   backupPath: string;
   /** What apply_edit wrote; undo only proceeds while the note still holds exactly this. */
   appliedContent: string;
+  blocked?: boolean;
 }
 
 export interface EditChange {
@@ -106,7 +107,14 @@ export type ApplyEditResult =
 
 export type UndoEditResult =
   | { ok: true; path: string }
-  | { error: "nothing_to_undo" | "backup_missing" | "file_not_found" | "content_changed" };
+  | {
+      error:
+        | "nothing_to_undo"
+        | "excluded"
+        | "backup_missing"
+        | "file_not_found"
+        | "content_changed";
+    };
 
 // The whole utterance must be a confirmation, optionally with a short "yes"/"好" before it or
 // "please"/"寫入" after it. A substring match would accept "不要確認", "我想確認一下" or "don't confirm",
@@ -234,6 +242,16 @@ export class EditSession {
       return { error: "content_changed" };
     }
 
+    if (this.activeProposal !== proposal) {
+      return { error: "proposal_not_found" };
+    }
+    if (proposal.used) {
+      return { error: "proposal_already_used" };
+    }
+    if (!proposal.confirmed) {
+      return { error: "not_confirmed" };
+    }
+
     proposal.used = true;
 
     const backupPath = await writeBackup(this.io, this.backupDir, proposal.path, proposal.oldContent);
@@ -249,26 +267,38 @@ export class EditSession {
   }
 
   async undo_last_edit(): Promise<UndoEditResult> {
-    const entry = this.undoStack.at(-1);
-    if (!entry) {
-      return { error: "nothing_to_undo" };
+    for (let i = this.undoStack.length - 1; i >= 0; i--) {
+      const entry = this.undoStack[i];
+      let failure: "excluded" | "backup_missing" | "file_not_found" | "content_changed" | null = null;
+      if (isExcluded(entry.path, this.excludedFolders)) {
+        failure = "excluded";
+      } else if (!(await this.io.exists(entry.backupPath))) {
+        failure = "backup_missing";
+      } else if (!(await this.io.exists(entry.path))) {
+        failure = "file_not_found";
+      } else {
+        // Restoring the backup over a note the user edited after the AI edit would silently drop
+        // their changes, so refuse unless the note is still exactly what apply_edit wrote.
+        const currentContent = await this.io.read(entry.path);
+        if (currentContent !== entry.appliedContent) {
+          failure = "content_changed";
+        }
+      }
+
+      if (failure !== null) {
+        if (!entry.blocked) {
+          entry.blocked = true;
+          return { error: failure };
+        }
+        continue;
+      }
+
+      const backupContent = await this.io.read(entry.backupPath);
+      await this.io.write(entry.path, backupContent);
+      this.undoStack.splice(i, 1);
+      return { ok: true, path: entry.path };
     }
-    if (!(await this.io.exists(entry.backupPath))) {
-      return { error: "backup_missing" };
-    }
-    if (!(await this.io.exists(entry.path))) {
-      return { error: "file_not_found" };
-    }
-    // Restoring the backup over a note the user edited after the AI edit would silently drop
-    // their changes, so refuse unless the note is still exactly what apply_edit wrote.
-    const currentContent = await this.io.read(entry.path);
-    if (currentContent !== entry.appliedContent) {
-      return { error: "content_changed" };
-    }
-    const backupContent = await this.io.read(entry.backupPath);
-    await this.io.write(entry.path, backupContent);
-    this.undoStack.pop();
-    return { ok: true, path: entry.path };
+    return { error: "nothing_to_undo" };
   }
 
   async pruneBackups(now: number | Date = Date.now()): Promise<string[]> {

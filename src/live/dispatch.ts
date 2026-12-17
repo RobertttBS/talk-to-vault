@@ -1,5 +1,5 @@
 import { EditSession } from "../tools/edit.ts";
-import type { ProposeEditResult } from "../tools/edit.ts";
+import type { ApplyEditResult, ProposeEditResult } from "../tools/edit.ts";
 import {
   get_links,
   read_note,
@@ -246,6 +246,9 @@ export class ToolDispatcher {
   private readonly host: Host;
   private readonly editSession: EditSession;
   private transcriptBuffer = "";
+  private lastTranscriptAt = 0;
+  /** Quiet window after the last input transcription chunk before voice apply_edit checks confirmation. */
+  confirmSettleMs = 700;
   /** Language of the user's latest speech; sent with every tool result so Chinese notes don't switch the reply language. */
   replyLanguage: "English" | "Chinese" | null = null;
 
@@ -267,6 +270,7 @@ export class ToolDispatcher {
   }
 
   onInputTranscription(chunk: string): void {
+    this.lastTranscriptAt = Date.now();
     this.transcriptBuffer += chunk;
     this.editSession.onUserTranscript(this.transcriptBuffer);
     // ponytail: any CJK character means Chinese (mixed speech included); otherwise Latin letters mean English.
@@ -274,16 +278,34 @@ export class ToolDispatcher {
     else if (/[a-z]/i.test(this.transcriptBuffer)) this.replyLanguage = "English";
   }
 
+  private async waitForConfirmSettle(): Promise<void> {
+    while (this.lastTranscriptAt > 0) {
+      const remaining = this.confirmSettleMs - (Date.now() - this.lastTranscriptAt);
+      if (remaining <= 0) break;
+      await new Promise<void>((resolve) => setTimeout(resolve, remaining));
+    }
+  }
+
+  private async runApplyEdit(proposalId: string): Promise<ApplyEditResult> {
+    const result = await this.editSession.apply_edit({ proposalId });
+    if ("ok" in result && result.ok) {
+      this.host.showProposal(null);
+    }
+    return result;
+  }
+
   /** Confirm button in the panel: marks the proposal confirmed and applies it right away. */
   async confirmFromPanel(proposalId: string): Promise<object> {
     if (!this.editSession.confirmProposal(proposalId)) {
       return { error: "proposal_not_found" };
     }
-    const result = await this.call("apply_edit", { proposalId });
+    const result = await this.runApplyEdit(proposalId);
     if (!("ok" in result && result.ok)) {
-      // A failed save withdraws the proposal, so it cannot be applied later without a new confirmation.
-      this.editSession.cancelProposal(proposalId);
-      this.host.showProposal(null);
+      if (!("error" in result && result.error === "proposal_already_used")) {
+        // A failed save withdraws the proposal, so it cannot be applied later without a new confirmation.
+        this.editSession.cancelProposal(proposalId);
+        this.host.showProposal(null);
+      }
     }
     return result;
   }
@@ -325,26 +347,28 @@ export class ToolDispatcher {
           });
 
         case "propose_edit": {
-          const result = await this.editSession.propose_edit({
-            path: asString(args.path, "path"),
-            newContent: asString(args.newContent, "newContent"),
-          });
-          if ("proposalId" in result) {
-            // Clear buffered speech from before the proposal so earlier "確認" cannot confirm it.
-            this.transcriptBuffer = "";
-            this.host.showProposal(result);
+          const path = asString(args.path, "path");
+          const newContent = asString(args.newContent, "newContent");
+          try {
+            const result = await this.editSession.propose_edit({ path, newContent });
+            if ("proposalId" in result) {
+              // Clear buffered speech from before the proposal so earlier "確認" cannot confirm it.
+              this.transcriptBuffer = "";
+              this.host.showProposal(result);
+            } else {
+              this.host.showProposal(null);
+            }
+            return result;
+          } catch (err) {
+            this.host.showProposal(null);
+            throw err;
           }
-          return result;
         }
 
         case "apply_edit": {
-          const result = await this.editSession.apply_edit({
-            proposalId: asString(args.proposalId, "proposalId"),
-          });
-          if ("ok" in result && result.ok) {
-            this.host.showProposal(null);
-          }
-          return result;
+          const proposalId = asString(args.proposalId, "proposalId");
+          await this.waitForConfirmSettle();
+          return await this.runApplyEdit(proposalId);
         }
 
         case "undo_last_edit":

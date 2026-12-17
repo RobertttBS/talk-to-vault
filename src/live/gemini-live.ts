@@ -60,6 +60,7 @@ export interface LiveSessionOptions {
   apiKey: string;
   model: string;
   initialMode: VoiceMode;
+  getMode?: () => VoiceMode;
   dispatcher: ToolDispatcher;
   onStatus: (status: string) => void;
   onTranscript: (speaker: "user" | "ai", text: string) => void;
@@ -111,11 +112,19 @@ async function decodeWsPayload(data: unknown): Promise<string> {
   return String(data);
 }
 
+function isAudioPayload(payload: unknown): boolean {
+  if (typeof payload !== "object" || payload === null) return false;
+  const rt = (payload as { realtimeInput?: unknown }).realtimeInput;
+  return typeof rt === "object" && rt !== null && "audio" in rt;
+}
+
 export class LiveSession {
   private readonly options: LiveSessionOptions;
   private readonly audio: SessionAudio;
   private ws: WebSocket | null = null;
   private setupDone = false;
+  private ready = false;
+  private pending: unknown[] = [];
   /** Latest handle from sessionResumptionUpdate; lets a new connection continue the same conversation. */
   private resumeHandle: string | null = null;
   private reconnecting = false;
@@ -156,6 +165,7 @@ export class LiveSession {
   }
 
   private connect(): void {
+    this.ready = false;
     const url = `${WS_BASE_URL}?key=${encodeURIComponent(this.options.apiKey)}`;
     let ws: WebSocket;
     try {
@@ -178,7 +188,7 @@ export class LiveSession {
             responseModalities: ["AUDIO"],
           },
           systemInstruction: {
-            parts: [{ text: buildSystemPrompt(this.options.initialMode) }],
+            parts: [{ text: buildSystemPrompt(this.options.getMode?.() ?? this.options.initialMode) }],
           },
           tools: [{ functionDeclarations: TOOL_DECLARATIONS }],
           inputAudioTranscription: {},
@@ -248,6 +258,9 @@ export class LiveSession {
   private reconnect(): void {
     this.awaitingHandover = false;
     if (this.stopped) return;
+    this.options.dispatcher.onTurnComplete();
+    this.options.onTurnComplete?.();
+    this.ready = false;
     const old = this.ws;
     this.ws = null;
     if (old) {
@@ -288,6 +301,8 @@ export class LiveSession {
       // Resumed connection: the microphone is still running, so only restore the state.
       this.reconnecting = false;
       this.reconnectAttempts = 0;
+      this.ready = true;
+      this.flushPending();
       this.options.onStatus("In session");
       this.activity = null;
       this.setActivity("listening");
@@ -297,6 +312,8 @@ export class LiveSession {
 
     if (msg.setupComplete !== undefined && !this.setupDone) {
       this.setupDone = true;
+      this.ready = true;
+      this.flushPending();
       try {
         await this.audio.startCapture((b64) => {
           this.sendJson({
@@ -465,8 +482,25 @@ export class LiveSession {
     }
   }
 
+  private flushPending(): void {
+    while (
+      this.pending.length > 0 &&
+      !this.stopped &&
+      this.ready &&
+      this.ws &&
+      this.ws.readyState === WS_OPEN
+    ) {
+      const payload = this.pending.shift();
+      this.ws.send(JSON.stringify(payload));
+    }
+  }
+
   private sendJson(payload: unknown): void {
-    if (this.stopped || !this.ws || this.ws.readyState !== WS_OPEN) {
+    if (this.stopped) return;
+    if (!this.ready || !this.ws || this.ws.readyState !== WS_OPEN) {
+      if (!isAudioPayload(payload)) {
+        this.pending.push(payload);
+      }
       return;
     }
     this.ws.send(JSON.stringify(payload));
@@ -475,6 +509,8 @@ export class LiveSession {
   stop(reason = "Session ended"): void {
     if (this.stopped) return;
     this.stopped = true;
+    this.ready = false;
+    this.pending = [];
     this.clearSilenceTimers();
     this.audio.stop();
 

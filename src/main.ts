@@ -248,6 +248,8 @@ class RestoreConfirmModal extends Modal {
 
 class ObsidianVoiceSettingTab extends PluginSettingTab {
   private readonly plugin: ObsidianVoicePlugin;
+  private excludedEl: HTMLTextAreaElement | null = null;
+  private excludedDirty = false;
 
   constructor(app: App, plugin: ObsidianVoicePlugin) {
     super(app, plugin);
@@ -257,6 +259,8 @@ class ObsidianVoiceSettingTab extends PluginSettingTab {
   display(): void {
     const { containerEl } = this;
     containerEl.empty();
+    this.excludedEl = null;
+    this.excludedDirty = false;
 
     new Setting(containerEl)
       .setName("Gemini API key")
@@ -309,18 +313,33 @@ class ObsidianVoiceSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("Excluded folders")
       .setDesc("One folder path per line. Notes in these folders are never searched, read, or edited.")
-      .addTextArea((area) =>
+      .addTextArea((area) => {
         area
           .setPlaceholder("Private\nJournal/Secret")
           .setValue(this.plugin.settings.excludedFolders.join("\n"))
-          .onChange(async (value) => {
-            this.plugin.settings.excludedFolders = value
-              .split(/\r?\n/)
-              .map((line) => line.trim())
-              .filter((line) => line.length > 0);
-            await this.plugin.saveSettings();
-          }),
-      );
+          .onChange(() => {
+            this.excludedDirty = true;
+          });
+        this.excludedEl = area.inputEl;
+        area.inputEl.addEventListener("change", () => {
+          void this.commitExcludedFolders();
+        });
+      });
+  }
+
+  hide(): void {
+    void this.commitExcludedFolders();
+    super.hide();
+  }
+
+  private async commitExcludedFolders(): Promise<void> {
+    if (!this.excludedDirty || !this.excludedEl) return;
+    this.excludedDirty = false;
+    this.plugin.settings.excludedFolders = this.excludedEl.value
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+    await this.plugin.saveSettings();
   }
 }
 
@@ -545,6 +564,9 @@ export default class ObsidianVoicePlugin extends Plugin {
       );
       return;
     }
+    if (result.error === "proposal_already_used") {
+      return;
+    }
     const reason = result.error ?? "unknown";
     new Notice(`The edit was not saved (${reason}).`);
     session.sendSystemText(
@@ -554,7 +576,10 @@ export default class ObsidianVoicePlugin extends Plugin {
 
   private cancelEditFromPanel(proposalId: string): void {
     const cancelled = this.dispatcher?.cancelFromPanel(proposalId) ?? false;
-    if (!cancelled) this.showProposal(null);
+    if (!cancelled) {
+      this.showProposal(null);
+      return;
+    }
     this.session?.sendSystemText(
       "(System message: the user pressed Cancel in the panel. The edit proposal is withdrawn and was not saved. Acknowledge briefly and do not apply it.)",
     );
@@ -690,6 +715,7 @@ export default class ObsidianVoicePlugin extends Plugin {
       apiKey,
       model: this.settings.model,
       initialMode: this.mode,
+      getMode: () => this.mode,
       dispatcher,
       onStatus: (status) => {
         if (this.session !== sessionRef) return;
