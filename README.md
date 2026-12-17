@@ -59,6 +59,8 @@ Open **Settings → Talk to Vault**:
 2. Talk. The side panel shows the status, the mode, the sources, any edit proposal, and the transcript.
 3. To stop, click the icon again, run the command again, or say goodbye.
 
+Gemini closes each connection after about 10 minutes. The plugin then reconnects and resumes the same conversation, so a pending edit proposal and the undo history are kept. The panel shows "Reconnecting..." for a moment.
+
 If you are silent for 2 minutes, it asks whether you want to end the session. If you are still silent 10 seconds after it finishes asking, the session ends.
 
 ## Network use and privacy

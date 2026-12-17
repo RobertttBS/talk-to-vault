@@ -8,11 +8,28 @@ const WS_BASE_URL =
   "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 
 const SILENCE_PROMPT_MS = 120_000;
+// Reconnects allowed in a row without a successful setup in between, so a broken handle cannot loop.
+const MAX_RECONNECT_ATTEMPTS = 2;
+const WS_CONNECTING = 0;
+const WS_OPEN = 1;
 const SILENCE_END_MS = 10_000;
 const SILENCE_SYSTEM_MESSAGE =
   "(System message: the user has been silent for 2 minutes. Only ask the user, in their language, whether they want to end the session.)";
 
+/** The parts of VoiceAudio that LiveSession uses; tests pass a fake. */
+export interface SessionAudio {
+  preparePlayback(): void;
+  startCapture(onAudioBase64: (b64: string) => void): Promise<void>;
+  enqueuePcm16Base64(b64: string): void;
+  stopPlayback(): void;
+  stop(): void;
+}
+
 export interface LiveSessionOptions {
+  /** For tests: replaces the microphone and speaker. */
+  audio?: SessionAudio;
+  /** For tests: replaces the WebSocket constructor. */
+  createWebSocket?: (url: string) => WebSocket;
   apiKey: string;
   model: string;
   initialMode: VoiceMode;
@@ -33,6 +50,7 @@ interface GeminiFunctionCall {
 interface GeminiServerMessage {
   setupComplete?: unknown;
   goAway?: { timeLeft?: string };
+  sessionResumptionUpdate?: { newHandle?: string; resumable?: boolean };
   toolCall?: { functionCalls?: GeminiFunctionCall[] };
   toolCallCancellation?: { ids?: string[] };
   serverContent?: {
@@ -68,9 +86,15 @@ async function decodeWsPayload(data: unknown): Promise<string> {
 
 export class LiveSession {
   private readonly options: LiveSessionOptions;
-  private readonly audio = new VoiceAudio();
+  private readonly audio: SessionAudio;
   private ws: WebSocket | null = null;
   private setupDone = false;
+  /** Latest handle from sessionResumptionUpdate; lets a new connection continue the same conversation. */
+  private resumeHandle: string | null = null;
+  private reconnecting = false;
+  /** True from goAway until the new connection is opened, while in-flight tool calls finish. */
+  private awaitingHandover = false;
+  private reconnectAttempts = 0;
   private stopped = false;
   private silenceTimer: ReturnType<typeof setTimeout> | null = null;
   private silenceEndTimer: ReturnType<typeof setTimeout> | null = null;
@@ -81,17 +105,21 @@ export class LiveSession {
 
   constructor(options: LiveSessionOptions) {
     this.options = options;
+    this.audio = options.audio ?? new VoiceAudio();
   }
 
   async start(): Promise<void> {
     if (this.stopped) return;
     this.audio.preparePlayback();
     this.options.onStatus("Connecting...");
+    this.connect();
+  }
 
+  private connect(): void {
     const url = `${WS_BASE_URL}?key=${encodeURIComponent(this.options.apiKey)}`;
     let ws: WebSocket;
     try {
-      ws = new WebSocket(url);
+      ws = this.options.createWebSocket ? this.options.createWebSocket(url) : new WebSocket(url);
     } catch (err) {
       this.stop(`WebSocket failed to open: ${String(err)}`);
       return;
@@ -99,7 +127,7 @@ export class LiveSession {
     this.ws = ws;
 
     ws.onopen = () => {
-      if (this.stopped) {
+      if (this.stopped || ws !== this.ws) {
         ws.close();
         return;
       }
@@ -118,12 +146,15 @@ export class LiveSession {
           contextWindowCompression: {
             slidingWindow: {},
           },
+          // An empty object asks the server for resumption handles; a handle resumes the session.
+          sessionResumption: this.resumeHandle ? { handle: this.resumeHandle } : {},
         },
       };
       ws.send(JSON.stringify(setupPayload));
     };
 
     ws.onmessage = (ev: MessageEvent) => {
+      if (ws !== this.ws) return;
       this.messageQueue = this.messageQueue
         .then(() => this.handleMessage(ev.data))
         .catch((err) => {
@@ -132,17 +163,68 @@ export class LiveSession {
     };
 
     ws.onerror = () => {
-      if (!this.stopped) {
+      if (!this.stopped && ws === this.ws && !this.reconnecting) {
         this.options.onStatus("WebSocket connection error");
       }
     };
 
     ws.onclose = (ev: CloseEvent) => {
-      if (this.stopped) return;
+      if (this.stopped || ws !== this.ws) return;
+      // During a goAway handover the old connection may close before the tool queue drains.
+      if (this.awaitingHandover) return;
       const reasonText = ev.reason ? ` (${ev.reason})` : "";
       const summary = `Connection closed: code=${ev.code}${reasonText}`;
+      // A resumed connection that closes before setupComplete counts as a failed attempt.
+      this.reconnecting = false;
+      if (this.canResume()) {
+        console.warn(`[talk-to-vault] ${summary}; resuming the session.`);
+        this.scheduleReconnect();
+        return;
+      }
       this.stop(summary);
     };
+  }
+
+  private canResume(): boolean {
+    return this.setupDone && this.resumeHandle !== null && this.reconnectAttempts < MAX_RECONNECT_ATTEMPTS;
+  }
+
+  /**
+   * Opens a new connection with the latest resumption handle once in-flight tool calls finish, so
+   * the conversation, the pending edit proposal and the undo history all carry over.
+   */
+  private scheduleReconnect(): void {
+    if (this.reconnecting) return;
+    this.reconnecting = true;
+    this.awaitingHandover = true;
+    this.reconnectAttempts++;
+    this.options.onStatus("Reconnecting...");
+    this.toolQueue = this.toolQueue
+      .then(() => this.reconnect())
+      .catch((err) => {
+        this.stop(`Reconnect failed: ${String(err)}`);
+      });
+  }
+
+  private reconnect(): void {
+    this.awaitingHandover = false;
+    if (this.stopped) return;
+    const old = this.ws;
+    this.ws = null;
+    if (old) {
+      old.onopen = null;
+      old.onmessage = null;
+      old.onerror = null;
+      old.onclose = null;
+      if (old.readyState === WS_OPEN || old.readyState === WS_CONNECTING) {
+        try {
+          old.close(1000, "client reconnect");
+        } catch {
+          // Ignore close errors during handover.
+        }
+      }
+    }
+    this.connect();
   }
 
   private async handleMessage(rawData: unknown): Promise<void> {
@@ -153,6 +235,22 @@ export class LiveSession {
       msg = JSON.parse(raw) as GeminiServerMessage;
     } catch (err) {
       console.warn("[talk-to-vault] Non-JSON message from Gemini Live:", err);
+      return;
+    }
+
+    if (msg.sessionResumptionUpdate) {
+      const { newHandle, resumable } = msg.sessionResumptionUpdate;
+      if (resumable && newHandle) {
+        this.resumeHandle = newHandle;
+      }
+    }
+
+    if (msg.setupComplete !== undefined && this.setupDone && this.reconnecting) {
+      // Resumed connection: the microphone is still running, so only restore the state.
+      this.reconnecting = false;
+      this.reconnectAttempts = 0;
+      this.options.onStatus("In session");
+      this.resetSilenceTimer();
       return;
     }
 
@@ -179,6 +277,10 @@ export class LiveSession {
     }
 
     if (msg.goAway) {
+      if (this.canResume()) {
+        this.scheduleReconnect();
+        return;
+      }
       const timeLeft = msg.goAway.timeLeft
         ? ` (timeLeft=${msg.goAway.timeLeft})`
         : "";
@@ -314,7 +416,7 @@ export class LiveSession {
   }
 
   private sendJson(payload: unknown): void {
-    if (this.stopped || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+    if (this.stopped || !this.ws || this.ws.readyState !== WS_OPEN) {
       return;
     }
     this.ws.send(JSON.stringify(payload));
@@ -333,10 +435,7 @@ export class LiveSession {
       ws.onmessage = null;
       ws.onerror = null;
       ws.onclose = null;
-      if (
-        ws.readyState === WebSocket.OPEN ||
-        ws.readyState === WebSocket.CONNECTING
-      ) {
+      if (ws.readyState === WS_OPEN || ws.readyState === WS_CONNECTING) {
         try {
           ws.close(1000, "client stop");
         } catch {
