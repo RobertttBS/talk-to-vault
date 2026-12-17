@@ -453,3 +453,41 @@ test("10. Excluded folders match regardless of case", async (t) => {
     );
   }
 });
+
+test("11. undo_last_edit refuses to overwrite changes made after the edit", async (t) => {
+  const { io, vaultDir, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  const targetRel = "Notes/會議紀錄 - 韌體週會.md";
+  const targetAbs = path.join(vaultDir, targetRel);
+  const original = fs.readFileSync(targetAbs, "utf8");
+  const session = new EditSession(io, EXCLUDED, BACKUP_DIR);
+
+  const applyOnce = async (newContent: string) => {
+    const prop = await session.propose_edit({ path: targetRel, newContent });
+    assert.ok("proposalId" in prop);
+    session.onUserTranscript("確認");
+    const res = await session.apply_edit({ proposalId: prop.proposalId });
+    assert.ok("ok" in res && res.ok);
+  };
+
+  await applyOnce("AI edit\n");
+  const userEdited = "AI edit\nUser typed this afterwards\n";
+  fs.writeFileSync(targetAbs, userEdited);
+  assert.deepEqual(await session.undo_last_edit(), { error: "content_changed" });
+  assert.equal(fs.readFileSync(targetAbs, "utf8"), userEdited);
+
+  // If the user reverts their own change, the same undo can still run.
+  fs.writeFileSync(targetAbs, "AI edit\n");
+  assert.deepEqual(await session.undo_last_edit(), { ok: true, path: targetRel });
+  assert.equal(fs.readFileSync(targetAbs, "utf8"), original);
+
+  // Two edits in a row undo one at a time back to the original.
+  await applyOnce("first\n");
+  await applyOnce("second\n");
+  assert.deepEqual(await session.undo_last_edit(), { ok: true, path: targetRel });
+  assert.equal(fs.readFileSync(targetAbs, "utf8"), "first\n");
+  assert.deepEqual(await session.undo_last_edit(), { ok: true, path: targetRel });
+  assert.equal(fs.readFileSync(targetAbs, "utf8"), original);
+  assert.deepEqual(await session.undo_last_edit(), { error: "nothing_to_undo" });
+});

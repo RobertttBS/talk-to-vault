@@ -22,6 +22,8 @@ interface EditProposal {
 interface UndoEntry {
   path: string;
   backupPath: string;
+  /** What apply_edit wrote; undo only proceeds while the note still holds exactly this. */
+  appliedContent: string;
 }
 
 export type ProposeEditResult =
@@ -49,7 +51,7 @@ export type ApplyEditResult =
 
 export type UndoEditResult =
   | { ok: true; path: string }
-  | { error: "nothing_to_undo" | "backup_missing" };
+  | { error: "nothing_to_undo" | "backup_missing" | "file_not_found" | "content_changed" };
 
 // The whole utterance must be a confirmation, optionally with a short "yes"/"好" before it or
 // "please"/"寫入" after it. A substring match would accept "不要確認", "我想確認一下" or "don't confirm",
@@ -161,21 +163,35 @@ export class EditSession {
     await this.io.write(backupPath, proposal.oldContent);
     await this.io.write(proposal.path, proposal.newContent);
 
-    this.undoStack.push({ path: proposal.path, backupPath });
+    this.undoStack.push({
+      path: proposal.path,
+      backupPath,
+      appliedContent: proposal.newContent,
+    });
 
     return { ok: true, path: proposal.path, backupPath };
   }
 
   async undo_last_edit(): Promise<UndoEditResult> {
-    const entry = this.undoStack.pop();
+    const entry = this.undoStack.at(-1);
     if (!entry) {
       return { error: "nothing_to_undo" };
     }
     if (!(await this.io.exists(entry.backupPath))) {
       return { error: "backup_missing" };
     }
+    if (!(await this.io.exists(entry.path))) {
+      return { error: "file_not_found" };
+    }
+    // Restoring the backup over a note the user edited after the AI edit would silently drop
+    // their changes, so refuse unless the note is still exactly what apply_edit wrote.
+    const currentContent = await this.io.read(entry.path);
+    if (currentContent !== entry.appliedContent) {
+      return { error: "content_changed" };
+    }
     const backupContent = await this.io.read(entry.backupPath);
     await this.io.write(entry.path, backupContent);
+    this.undoStack.pop();
     return { ok: true, path: entry.path };
   }
 

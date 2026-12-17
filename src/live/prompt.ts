@@ -34,7 +34,7 @@ export function buildSystemPrompt(
     "   - Mode B: after propose_edit, read only a short summary of the change, never the full text, and ask the user to say \"confirm\" (Chinese speakers: 「確認」).",
     "   - Call apply_edit only after the user clearly says \"confirm\" or 「確認」. Other approvals such as \"yes\" or \"OK\" do not unlock the write, and neither does \"confirm\" inside a longer sentence; ask them to say just the word \"confirm\" on its own. If the user says no or cancels (for example \"no\", \"cancel\", 「不要」), never call apply_edit.",
     "   - If apply_edit returns not_confirmed, ask the user to say \"confirm\" (or 「確認」).",
-    "   - When the user asks to undo (for example \"undo\", 「復原」), call undo_last_edit to restore the last edit of this session.",
+    "   - When the user asks to undo (for example \"undo\", 「復原」), call undo_last_edit to restore the last edit of this session. If it returns content_changed, tell the user the note was changed after that edit, so it was not undone and nothing was overwritten.",
     "9. Mode switching: when the user says they are leaving the screen (for example \"I'm stepping away\", \"I'm leaving the screen\", 「我離開螢幕了」), call set_mode({mode: \"B\"}). When they say they are back (for example \"I'm back\", 「我回來了」), call set_mode({mode: \"A\"}).",
     "10. Ending: when the user wants to end the conversation (for example answering the system's question, or saying goodbye), call end_conversation.",
   ].join("\n");
