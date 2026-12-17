@@ -22,7 +22,7 @@ Powered by the Gemini Live API. You bring your own API key. There is no backend 
 ## Edit safety
 
 - An edit is a proposal first. In mode A the side panel shows the new and old content.
-- The note is written only after you say "confirm" (確認 or 确认 also work). Saying "confirm" before the proposal exists does not count.
+- The note is written only after you say "confirm" (確認 or 确认 also work) on its own. A sentence that only contains the word, such as "don't confirm" or 「我想確認一下」, does not count, and neither does saying it before the proposal exists.
 - Each proposal can be applied once.
 - If the note changed since the proposal was made, the edit is refused.
 - Before each write, the old version is saved in the plugin folder (`.obsidian/plugins/talk-to-vault/backups/`). Backups are kept for 7 days.

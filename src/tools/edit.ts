@@ -51,6 +51,18 @@ export type UndoEditResult =
   | { ok: true; path: string }
   | { error: "nothing_to_undo" | "backup_missing" };
 
+// The whole utterance must be a confirmation, optionally with a short "yes"/"好" before it or
+// "please"/"寫入" after it. A substring match would accept "不要確認", "我想確認一下" or "don't confirm",
+// and the assistant's own "請說確認" picked up by the microphone.
+// Speech recognition may output Simplified "确认" even for Traditional speakers.
+const CONFIRM_UTTERANCE_RE =
+  /^(?:好的?|對|对|是的?|嗯|ok(?:ay)?|yes|yeah|yep)?(?:我)?(?:確認|确认|confirm)(?:寫入|写入|修改|送出|it|edit|theedit|please)?(?:吧|了|喔|哦|啊)?$/;
+
+export function isConfirmUtterance(text: string): boolean {
+  const compact = text.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "");
+  return CONFIRM_UTTERANCE_RE.test(compact);
+}
+
 export class EditSession {
   private readonly io: VaultIO;
   private readonly excludedFolders: readonly string[];
@@ -70,10 +82,9 @@ export class EditSession {
     if (!this.activeProposal || this.activeProposal.used) {
       return;
     }
-    // Speech recognition may output Simplified "确认" even for Traditional speakers.
-    if (/確認|确认|confirm/i.test(text)) {
-      this.activeProposal.confirmed = true;
-    }
+    // The latest utterance decides: "確認" confirms, and anything said after it in the same turn
+    // (for example "確認...不對，不要") takes the confirmation back.
+    this.activeProposal.confirmed = isConfirmUtterance(text);
   }
 
   async propose_edit(params: {

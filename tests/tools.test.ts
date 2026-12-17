@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { EditSession } from "../src/tools/edit.ts";
+import { EditSession, isConfirmUtterance } from "../src/tools/edit.ts";
 import {
   get_links,
   read_note,
@@ -415,4 +415,13 @@ test("8. search splits queries into words and ignores separators (AC-S1-1 OP, En
   }
   const special = await search_content(io, EXCLUDED, { keywords: ["(", "a+b"] });
   assert.ok(Array.isArray(special.results));
+});
+
+test("9. isConfirmUtterance accepts short confirmations and rejects negations and longer sentences", () => {
+  for (const ok of ["確認", "确认。", "好，確認", "Confirm.", "Yes, Confirm please", "OK confirm", "確認寫入", "confirm it"]) {
+    assert.equal(isConfirmUtterance(ok), true, ok);
+  }
+  for (const bad of ["不要確認", "別確認", "我想確認一下", "don't confirm", "not confirm", "請說確認", "say confirm", "confirmation needed", ""]) {
+    assert.equal(isConfirmUtterance(bad), false, bad);
+  }
 });

@@ -275,3 +275,47 @@ test("10. replyLanguage follows the user's latest speech", async (t) => {
   dispatcher.onInputTranscription("Undo it.");
   assert.equal(dispatcher.replyLanguage, "English");
 });
+
+test("11. only a standalone confirmation unlocks apply_edit (no substring match)", async (t) => {
+  const { io, vaultDir, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  const targetRel = "Notes/會議紀錄 - 韌體週會.md";
+  const targetAbs = path.join(vaultDir, targetRel);
+  const original = fs.readFileSync(targetAbs, "utf8");
+
+  const fake = createFakeHost();
+  const dispatcher = new ToolDispatcher(io, EXCLUDED, BACKUP_DIR, fake.host);
+
+  const rejected = [
+    "不要確認",
+    "先不要確認",
+    "我想確認一下第二段",
+    "don't confirm yet",
+    "I can't confirm that",
+    "請說「確認」",
+    "Please say confirm.",
+    "確認……不對，不要",
+  ];
+  for (const phrase of rejected) {
+    const proposed = (await dispatcher.call("propose_edit", {
+      path: targetRel,
+      newContent: "WIPED\n",
+    })) as { proposalId?: string };
+    assert.ok(proposed.proposalId);
+    dispatcher.onInputTranscription(phrase);
+    const res = await dispatcher.call("apply_edit", { proposalId: proposed.proposalId });
+    assert.deepEqual(res, { error: "not_confirmed" }, phrase);
+    dispatcher.onTurnComplete();
+    assert.equal(fs.readFileSync(targetAbs, "utf8"), original, phrase);
+  }
+
+  const proposed = (await dispatcher.call("propose_edit", {
+    path: targetRel,
+    newContent: "APPLIED\n",
+  })) as { proposalId?: string };
+  dispatcher.onInputTranscription(" 確認。");
+  const res = await dispatcher.call("apply_edit", { proposalId: proposed.proposalId });
+  assert.ok("ok" in res && res.ok);
+  assert.equal(fs.readFileSync(targetAbs, "utf8"), "APPLIED\n");
+});
