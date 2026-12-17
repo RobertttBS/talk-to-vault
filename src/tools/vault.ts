@@ -34,10 +34,16 @@ export function basenameNoExt(p: string): string {
   return base.endsWith(".md") ? base.slice(0, -3) : base;
 }
 
+// Compare folder paths case-insensitively: on macOS and Windows "private" and "Private" are the
+// same folder, and a setting typed in the wrong case must not leak the notes it was meant to hide.
+function foldPath(p: string): string {
+  return normalizePath(p).normalize("NFC").toLowerCase();
+}
+
 export function isExcluded(path: string, excludedFolders: readonly string[]): boolean {
-  const normPath = normalizePath(path);
+  const normPath = foldPath(path);
   for (const rawFolder of excludedFolders) {
-    const folder = normalizePath(rawFolder);
+    const folder = foldPath(rawFolder);
     if (!folder) continue;
     if (normPath === folder || normPath.startsWith(`${folder}/`)) {
       return true;

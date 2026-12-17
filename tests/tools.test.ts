@@ -9,7 +9,7 @@ import {
   search_content,
   search_titles,
 } from "../src/tools/search.ts";
-import { noteDate } from "../src/tools/vault.ts";
+import { isExcluded, noteDate } from "../src/tools/vault.ts";
 import { createTempVaultCopy, hashVaultFiles } from "./node-vault-io.ts";
 
 const EXCLUDED = ["Private"];
@@ -423,5 +423,33 @@ test("9. isConfirmUtterance accepts short confirmations and rejects negations an
   }
   for (const bad of ["不要確認", "別確認", "我想確認一下", "don't confirm", "not confirm", "請說確認", "say confirm", "confirmation needed", ""]) {
     assert.equal(isConfirmUtterance(bad), false, bad);
+  }
+});
+
+test("10. Excluded folders match regardless of case", async (t) => {
+  const { io, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  assert.equal(isExcluded("Private/薪資與獎金.md", ["private"]), true);
+  assert.equal(isExcluded("private/x.md", ["Private"]), true);
+  assert.equal(isExcluded("PrivateNotes/x.md", ["private"]), false);
+
+  for (const setting of [["private"], ["PRIVATE/"]]) {
+    const label = setting[0];
+    assert.deepEqual(
+      await read_note(io, setting, { path: "Private/薪資與獎金.md" }),
+      { error: "excluded" },
+      label,
+    );
+    const content = await search_content(io, setting, { keywords: ["年終獎金"] });
+    assert.equal(content.results.some((r) => r.path.startsWith("Private/")), false, label);
+    const titles = await search_titles(io, setting, { query: "薪資與獎金" });
+    assert.equal(titles.results.length, 0, label);
+    const session = new EditSession(io, setting, BACKUP_DIR);
+    assert.deepEqual(
+      await session.propose_edit({ path: "Private/薪資與獎金.md", newContent: "x" }),
+      { error: "excluded" },
+      label,
+    );
   }
 });
