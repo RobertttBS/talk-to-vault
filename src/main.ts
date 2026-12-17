@@ -380,7 +380,8 @@ export default class ObsidianVoicePlugin extends Plugin {
 
     const dispatcher = new ToolDispatcher(
       this.io,
-      this.settings.excludedFolders,
+      // A getter, so a folder added in settings during a session is excluded right away.
+      () => this.settings.excludedFolders,
       this.backupDir,
       host,
     );

@@ -319,3 +319,32 @@ test("11. only a standalone confirmation unlocks apply_edit (no substring match)
   assert.ok("ok" in res && res.ok);
   assert.equal(fs.readFileSync(targetAbs, "utf8"), "APPLIED\n");
 });
+
+test("12. excluded folders changed mid-session apply to the next tool call", async (t) => {
+  const { io, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  const settings = { excludedFolders: [] as string[] };
+  const dispatcher = new ToolDispatcher(io, () => settings.excludedFolders, BACKUP_DIR, createFakeHost().host);
+  const targetRel = "Notes/會議紀錄 - 韌體週會.md";
+
+  const before = (await dispatcher.call("read_note", { path: targetRel })) as { content?: string };
+  assert.ok(before.content);
+  const proposed = (await dispatcher.call("propose_edit", { path: targetRel, newContent: "x\n" })) as {
+    proposalId?: string;
+  };
+  assert.ok(proposed.proposalId);
+
+  // The settings tab replaces the array, as main.ts does.
+  settings.excludedFolders = ["notes"];
+
+  assert.deepEqual(await dispatcher.call("read_note", { path: targetRel }), { error: "excluded" });
+  const search = (await dispatcher.call("search_content", { keywords: ["會議"] })) as {
+    results: { path: string }[];
+  };
+  assert.equal(search.results.some((r) => r.path.startsWith("Notes/")), false);
+
+  // A proposal made before the change can no longer be applied.
+  dispatcher.onInputTranscription("確認");
+  assert.deepEqual(await dispatcher.call("apply_edit", { proposalId: proposed.proposalId }), { error: "excluded" });
+});

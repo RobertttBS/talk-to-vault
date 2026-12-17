@@ -3,9 +3,10 @@ import {
   isExcluded,
   normalizePath,
   partitionNotes,
+  resolveExcludedFolders,
   resolveNote,
 } from "./vault.ts";
-import type { VaultIO } from "./vault.ts";
+import type { ExcludedFoldersSource, VaultIO } from "./vault.ts";
 
 const BACKUP_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -120,17 +121,21 @@ export function isConfirmUtterance(text: string): boolean {
 
 export class EditSession {
   private readonly io: VaultIO;
-  private readonly excludedFolders: readonly string[];
+  private readonly excludedSource: ExcludedFoldersSource;
   private readonly backupDir: string;
   private proposalCounter = 0;
   private backupCounter = 0;
   private activeProposal: EditProposal | null = null;
   private undoStack: UndoEntry[] = [];
 
-  constructor(io: VaultIO, excludedFolders: readonly string[], backupDir: string) {
+  constructor(io: VaultIO, excludedFolders: ExcludedFoldersSource, backupDir: string) {
     this.io = io;
-    this.excludedFolders = excludedFolders;
+    this.excludedSource = excludedFolders;
     this.backupDir = normalizePath(backupDir);
+  }
+
+  private get excludedFolders(): readonly string[] {
+    return resolveExcludedFolders(this.excludedSource);
   }
 
   onUserTranscript(text: string): void {

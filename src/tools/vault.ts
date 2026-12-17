@@ -7,6 +7,13 @@ export interface VaultIO {
   remove(path: string): Promise<void>; // for deleting expired backups
 }
 
+/** A fixed list, or a getter read on every use so settings changes apply mid-session. */
+export type ExcludedFoldersSource = readonly string[] | (() => readonly string[]);
+
+export function resolveExcludedFolders(source: ExcludedFoldersSource): readonly string[] {
+  return typeof source === "function" ? source() : source;
+}
+
 export interface NoteEntry {
   path: string;
   mtime: number;

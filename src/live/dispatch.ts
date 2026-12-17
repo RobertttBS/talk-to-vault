@@ -10,9 +10,10 @@ import {
   basenameNoExt,
   isExcluded,
   partitionNotes,
+  resolveExcludedFolders,
   resolveNote,
 } from "../tools/vault.ts";
-import type { VaultIO } from "../tools/vault.ts";
+import type { ExcludedFoldersSource, VaultIO } from "../tools/vault.ts";
 import type { VoiceMode } from "./prompt.ts";
 
 export type EditProposalPreview = Extract<ProposeEditResult, { proposalId: string }>;
@@ -234,7 +235,7 @@ function asStringArray(value: unknown, field: string): string[] {
 
 export class ToolDispatcher {
   private readonly io: VaultIO;
-  private readonly excludedFolders: readonly string[];
+  private readonly excludedSource: ExcludedFoldersSource;
   private readonly host: Host;
   private readonly editSession: EditSession;
   private transcriptBuffer = "";
@@ -243,14 +244,19 @@ export class ToolDispatcher {
 
   constructor(
     io: VaultIO,
-    excludedFolders: readonly string[],
+    excludedFolders: ExcludedFoldersSource,
     backupDir: string,
     host: Host,
   ) {
     this.io = io;
-    this.excludedFolders = excludedFolders;
+    this.excludedSource = excludedFolders;
     this.host = host;
     this.editSession = new EditSession(io, excludedFolders, backupDir);
+  }
+
+  /** Read on every tool call, so a folder excluded mid-session is hidden from the next call on. */
+  private get excludedFolders(): readonly string[] {
+    return resolveExcludedFolders(this.excludedSource);
   }
 
   onInputTranscription(chunk: string): void {
