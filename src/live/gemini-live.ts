@@ -433,6 +433,11 @@ export class LiveSession {
     if (this.activity === "working") this.setActivity("working", "Thinking...");
   }
 
+  /** Tells the model about something the user did outside the conversation, such as a button press. */
+  sendSystemText(text: string): void {
+    this.sendJson({ realtimeInput: { text } });
+  }
+
   private resetSilenceTimer(): void {
     this.clearSilenceTimers();
     this.awaitingSilenceReply = false;

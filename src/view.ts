@@ -1,6 +1,14 @@
 import { ItemView, WorkspaceLeaf } from "obsidian";
 import type { EditProposalPreview } from "./live/dispatch.ts";
 import type { VoiceMode } from "./live/prompt.ts";
+import { compactDiff, lineDiff } from "./tools/diff.ts";
+
+/** What the panel's buttons ask the plugin to do. */
+export interface VoiceViewActions {
+  confirmEdit(proposalId: string): void;
+  cancelEdit(proposalId: string): void;
+  toggleMode(): void;
+}
 
 export const VIEW_TYPE_VOICE = "talk-to-vault-view";
 
@@ -36,11 +44,14 @@ export class VoiceView extends ItemView {
   private transcriptListEl: HTMLElement | null = null;
   private activeTranscriptTextEl: HTMLElement | null = null;
   private sourcesListEl: HTMLElement | null = null;
+  private proposalSectionEl: HTMLElement | null = null;
   private proposalEl: HTMLElement | null = null;
+  private readonly actions: VoiceViewActions;
 
-  constructor(leaf: WorkspaceLeaf, state: VoiceViewState) {
+  constructor(leaf: WorkspaceLeaf, state: VoiceViewState, actions: VoiceViewActions) {
     super(leaf);
     this.state = state;
+    this.actions = actions;
   }
 
   getViewType(): string {
@@ -65,6 +76,7 @@ export class VoiceView extends ItemView {
     this.transcriptListEl = null;
     this.activeTranscriptTextEl = null;
     this.sourcesListEl = null;
+    this.proposalSectionEl = null;
     this.proposalEl = null;
   }
 
@@ -75,30 +87,68 @@ export class VoiceView extends ItemView {
     root.style.display = "flex";
     root.style.flexDirection = "column";
     root.style.gap = "12px";
+    root.style.height = "100%";
+    root.style.overflow = "hidden";
 
     const header = root.createEl("div");
+    header.style.flex = "0 0 auto";
     header.createEl("h4", { text: "Talk to Vault" });
     this.statusEl = header.createEl("div");
-    this.modeEl = header.createEl("div");
+    const modeRow = header.createEl("div");
+    modeRow.style.display = "flex";
+    modeRow.style.alignItems = "center";
+    modeRow.style.gap = "8px";
+    this.modeEl = modeRow.createEl("span");
+    const modeButton = modeRow.createEl("button", { text: "Switch mode" });
+    modeButton.setAttribute("aria-label", "Switch between at screen and away from screen");
+    modeButton.addEventListener("click", () => this.actions.toggleMode());
     this.updateHeader();
 
-    const sourcesSection = root.createEl("div");
-    sourcesSection.createEl("h5", { text: "Sources" });
+    // The proposal sits at the top, and only while there is one, so it is never missed.
+    this.proposalSectionEl = root.createEl("div");
+    this.proposalSectionEl.style.flex = "0 1 auto";
+    this.proposalSectionEl.style.overflowY = "auto";
+    this.proposalSectionEl.style.maxHeight = "50%";
+    this.proposalSectionEl.style.border = "1px solid var(--background-modifier-border)";
+    this.proposalSectionEl.style.borderRadius = "6px";
+    this.proposalSectionEl.style.padding = "8px";
+    this.proposalSectionEl.createEl("h5", { text: "Edit proposal" }).style.marginTop = "0";
+    this.proposalEl = this.proposalSectionEl.createEl("div");
+    this.renderProposal();
+
+    const sourcesSection = root.createEl("details");
+    sourcesSection.style.flex = "0 0 auto";
+    sourcesSection.open = true;
+    sourcesSection.createEl("summary", { text: "Sources" });
     this.sourcesListEl = sourcesSection.createEl("ul");
     this.renderSources();
 
-    const proposalSection = root.createEl("div");
-    proposalSection.createEl("h5", { text: "Edit proposal" });
-    this.proposalEl = proposalSection.createEl("div");
-    this.renderProposal();
-
     const transcriptSection = root.createEl("div");
-    transcriptSection.createEl("h5", { text: "Transcript" });
+    transcriptSection.style.flex = "1 1 auto";
+    transcriptSection.style.minHeight = "0";
+    transcriptSection.style.display = "flex";
+    transcriptSection.style.flexDirection = "column";
+    transcriptSection.createEl("h5", { text: "Transcript" }).style.margin = "0 0 6px";
     this.transcriptListEl = transcriptSection.createEl("div");
+    this.transcriptListEl.style.flex = "1 1 auto";
+    this.transcriptListEl.style.minHeight = "0";
+    this.transcriptListEl.style.overflowY = "auto";
     this.transcriptListEl.style.display = "flex";
     this.transcriptListEl.style.flexDirection = "column";
     this.transcriptListEl.style.gap = "6px";
     this.renderTranscripts();
+  }
+
+  /** Keeps the newest line in view, unless the user has scrolled up to read. */
+  private scrollTranscript(wasAtBottom: boolean): void {
+    const el = this.transcriptListEl;
+    if (el && wasAtBottom) el.scrollTop = el.scrollHeight;
+  }
+
+  private isTranscriptAtBottom(): boolean {
+    const el = this.transcriptListEl;
+    if (!el) return false;
+    return el.scrollHeight - el.scrollTop - el.clientHeight < 40;
   }
 
   private updateHeader(): void {
@@ -136,10 +186,10 @@ export class VoiceView extends ItemView {
     if (!this.proposalEl) return;
     this.proposalEl.empty();
     const proposal = this.state.proposal;
-    if (!proposal) {
-      this.proposalEl.createEl("div", { text: "(no pending edit proposal)" });
-      return;
+    if (this.proposalSectionEl) {
+      this.proposalSectionEl.style.display = proposal ? "" : "none";
     }
+    if (!proposal) return;
 
     this.proposalEl.createEl("div", {
       text: `Note: ${proposal.name} (${proposal.path})`,
@@ -155,20 +205,71 @@ export class VoiceView extends ItemView {
       changeEl.setText(`Warning: this edit deletes ${change.removedLines} of ${change.oldLines} lines. Check it before you confirm.`);
     }
 
-    this.proposalEl.createEl("div", { text: "New content:" });
-    const newPre = this.proposalEl.createEl("pre", { text: proposal.newContent });
+    const buttons = this.proposalEl.createEl("div");
+    buttons.style.display = "flex";
+    buttons.style.gap = "8px";
+    buttons.style.margin = "8px 0";
+    const confirmButton = buttons.createEl("button", { text: "Confirm and save", cls: "mod-cta" });
+    const cancelButton = buttons.createEl("button", { text: "Cancel" });
+    const id = proposal.proposalId;
+    confirmButton.addEventListener("click", () => {
+      confirmButton.disabled = true;
+      cancelButton.disabled = true;
+      this.actions.confirmEdit(id);
+    });
+    cancelButton.addEventListener("click", () => {
+      confirmButton.disabled = true;
+      cancelButton.disabled = true;
+      this.actions.cancelEdit(id);
+    });
+
+    this.renderDiff(this.proposalEl, proposal.oldContent, proposal.newContent);
+
+    const full = this.proposalEl.createEl("details");
+    full.createEl("summary", { text: "Show the whole new note" });
+    const newPre = full.createEl("pre", { text: proposal.newContent });
     newPre.style.whiteSpace = "pre-wrap";
     newPre.style.padding = "8px";
     newPre.style.border = "1px solid var(--background-modifier-border)";
     newPre.style.borderRadius = "4px";
+  }
 
-    this.proposalEl.createEl("div", { text: "Old content:" });
-    const oldPre = this.proposalEl.createEl("pre", { text: proposal.oldContent });
-    oldPre.style.whiteSpace = "pre-wrap";
-    oldPre.style.padding = "8px";
-    oldPre.style.border = "1px solid var(--background-modifier-border)";
-    oldPre.style.borderRadius = "4px";
-    oldPre.style.opacity = "0.8";
+  private renderDiff(parent: HTMLElement, oldContent: string, newContent: string): void {
+    const rows = compactDiff(lineDiff(oldContent, newContent));
+    const box = parent.createEl("div");
+    box.style.fontFamily = "var(--font-monospace)";
+    box.style.fontSize = "var(--font-smaller)";
+    box.style.border = "1px solid var(--background-modifier-border)";
+    box.style.borderRadius = "4px";
+    box.style.padding = "4px 0";
+    if (rows.length === 0) {
+      box.createEl("div", { text: "(no changes)" }).style.padding = "0 8px";
+      return;
+    }
+    for (const row of rows) {
+      const line = box.createEl("div");
+      line.style.whiteSpace = "pre-wrap";
+      line.style.wordBreak = "break-word";
+      line.style.padding = "0 8px";
+      if (row.type === "gap") {
+        line.setText(`… ${row.count} unchanged line${row.count === 1 ? "" : "s"}`);
+        line.style.color = "var(--text-muted)";
+        continue;
+      }
+      if (row.type === "add") {
+        line.setText(`+ ${row.text}`);
+        line.style.color = "var(--text-success)";
+        line.style.background = "rgba(var(--color-green-rgb), 0.1)";
+      } else if (row.type === "del") {
+        line.setText(`− ${row.text}`);
+        line.style.color = "var(--text-error)";
+        line.style.background = "rgba(var(--color-red-rgb), 0.1)";
+        line.style.textDecoration = "line-through";
+      } else {
+        line.setText(`  ${row.text}`);
+        line.style.color = "var(--text-muted)";
+      }
+    }
   }
 
   private renderTranscripts(): void {
@@ -190,6 +291,7 @@ export class VoiceView extends ItemView {
         this.activeTranscriptTextEl = row.textEl;
       }
     });
+    this.scrollTranscript(true);
   }
 
   private createTranscriptRow(
@@ -216,6 +318,12 @@ export class VoiceView extends ItemView {
 
   appendTranscript(speaker: "user" | "ai", chunk: string): void {
     if (!chunk) return;
+    const wasAtBottom = this.isTranscriptAtBottom();
+    this.appendTranscriptText(speaker, chunk);
+    this.scrollTranscript(wasAtBottom);
+  }
+
+  private appendTranscriptText(speaker: "user" | "ai", chunk: string): void {
     if (
       this.state.openTurnSpeaker === speaker &&
       this.state.transcripts.length > 0

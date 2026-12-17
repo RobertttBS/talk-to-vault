@@ -10,7 +10,7 @@ import {
   getAllTags,
   parseFrontMatterAliases,
 } from "obsidian";
-import { ToolDispatcher } from "./live/dispatch.ts";
+import { ToolDispatcher, modeInstruction } from "./live/dispatch.ts";
 import type { EditProposalPreview, Host } from "./live/dispatch.ts";
 import { testConnection } from "./live/errors.ts";
 import { LiveSession } from "./live/gemini-live.ts";
@@ -23,7 +23,7 @@ import {
   VoiceView,
   createInitialViewState,
 } from "./view.ts";
-import type { VoiceViewState } from "./view.ts";
+import type { VoiceViewActions, VoiceViewState } from "./view.ts";
 
 interface ObsidianVoiceSettings {
   // ID of the secret in app.secretStorage, not the key itself.
@@ -209,6 +209,7 @@ export default class ObsidianVoicePlugin extends Plugin {
   private mode: VoiceMode = "A";
   private viewState: VoiceViewState = createInitialViewState("A");
   private session: LiveSession | null = null;
+  private dispatcher: ToolDispatcher | null = null;
   private statusBarEl: HTMLElement | null = null;
   private ribbonEl: HTMLElement | null = null;
   private activityLabel: string | null = null;
@@ -236,7 +237,7 @@ export default class ObsidianVoicePlugin extends Plugin {
 
     this.registerView(
       VIEW_TYPE_VOICE,
-      (leaf) => new VoiceView(leaf, this.viewState),
+      (leaf) => new VoiceView(leaf, this.viewState, this.viewActions),
     );
 
     this.ribbonEl = this.addRibbonIcon("mic", "Start voice session", () => {
@@ -389,6 +390,53 @@ export default class ObsidianVoicePlugin extends Plugin {
     }
   }
 
+  private readonly viewActions: VoiceViewActions = {
+    confirmEdit: (proposalId) => void this.confirmEditFromPanel(proposalId),
+    cancelEdit: (proposalId) => this.cancelEditFromPanel(proposalId),
+    toggleMode: () => this.toggleModeFromPanel(),
+  };
+
+  private async confirmEditFromPanel(proposalId: string): Promise<void> {
+    const dispatcher = this.dispatcher;
+    const session = this.session;
+    if (!dispatcher || !session) {
+      new Notice("The voice session has ended, so this edit can no longer be saved.");
+      this.showProposal(null);
+      return;
+    }
+    const result = (await dispatcher.confirmFromPanel(proposalId)) as {
+      ok?: boolean;
+      error?: string;
+      path?: string;
+    };
+    if (result.ok) {
+      new Notice(`Saved the edit to ${result.path ?? "the note"}.`);
+      session.sendSystemText(
+        `(System message: the user pressed Confirm in the panel and the edit to ${result.path ?? "the note"} was saved. Tell them briefly that it is saved. Do not call apply_edit for it.)`,
+      );
+      return;
+    }
+    const reason = result.error ?? "unknown";
+    new Notice(`The edit was not saved (${reason}).`);
+    session.sendSystemText(
+      `(System message: the user pressed Confirm in the panel, but saving failed with "${reason}" and the proposal was withdrawn. Tell them briefly.)`,
+    );
+  }
+
+  private cancelEditFromPanel(proposalId: string): void {
+    const cancelled = this.dispatcher?.cancelFromPanel(proposalId) ?? false;
+    if (!cancelled) this.showProposal(null);
+    this.session?.sendSystemText(
+      "(System message: the user pressed Cancel in the panel. The edit proposal is withdrawn and was not saved. Acknowledge briefly and do not apply it.)",
+    );
+  }
+
+  private toggleModeFromPanel(): void {
+    const mode: VoiceMode = this.mode === "A" ? "B" : "A";
+    this.setMode(mode);
+    this.session?.sendSystemText(`(System message: the user switched modes in the panel. ${modeInstruction(mode)})`);
+  }
+
   private async toggleSession(): Promise<void> {
     if (this.session) {
       this.stopSession("Session stopped", false);
@@ -460,6 +508,7 @@ export default class ObsidianVoicePlugin extends Plugin {
       host,
     );
 
+    this.dispatcher = dispatcher;
     let sessionRef: LiveSession | null = null;
     const session = new LiveSession({
       apiKey,
@@ -493,6 +542,7 @@ export default class ObsidianVoicePlugin extends Plugin {
       onEnded: (reason) => {
         if (this.session !== sessionRef) return;
         this.session = null;
+        this.dispatcher = null;
         this.setStatus(reason);
         this.updateStatusBar();
         new Notice(reason);
@@ -516,6 +566,7 @@ export default class ObsidianVoicePlugin extends Plugin {
     const active = this.session;
     if (!active) return;
     this.session = null;
+    this.dispatcher = null;
     active.stop(reason);
     this.setStatus(reason);
     this.updateStatusBar();

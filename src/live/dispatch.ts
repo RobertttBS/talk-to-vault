@@ -28,6 +28,13 @@ export interface Host {
   endConversation(): void;
 }
 
+/** What the model should do differently in each mode. Also sent when the user switches mode in the panel. */
+export function modeInstruction(mode: VoiceMode): string {
+  return mode === "A"
+    ? "Switched to mode A (at screen): call show_sources before answering vault questions; when editing, show the content and ask the user to say \"confirm\"."
+    : "Switched to mode B (away from screen): after open_note, only say the note name, never the content; when editing, read only a summary of the change, never the full text, and wait for the user to say \"confirm\".";
+}
+
 export interface GeminiFunctionDeclaration {
   name: string;
   description: string;
@@ -267,6 +274,27 @@ export class ToolDispatcher {
     else if (/[a-z]/i.test(this.transcriptBuffer)) this.replyLanguage = "English";
   }
 
+  /** Confirm button in the panel: marks the proposal confirmed and applies it right away. */
+  async confirmFromPanel(proposalId: string): Promise<object> {
+    if (!this.editSession.confirmProposal(proposalId)) {
+      return { error: "proposal_not_found" };
+    }
+    const result = await this.call("apply_edit", { proposalId });
+    if (!("ok" in result && result.ok)) {
+      // A failed save withdraws the proposal, so it cannot be applied later without a new confirmation.
+      this.editSession.cancelProposal(proposalId);
+      this.host.showProposal(null);
+    }
+    return result;
+  }
+
+  /** Cancel button in the panel. */
+  cancelFromPanel(proposalId: string): boolean {
+    const cancelled = this.editSession.cancelProposal(proposalId);
+    if (cancelled) this.host.showProposal(null);
+    return cancelled;
+  }
+
   onTurnComplete(): void {
     this.transcriptBuffer = "";
   }
@@ -366,10 +394,7 @@ export class ToolDispatcher {
           return {
             ok: true,
             mode,
-            instruction:
-              mode === "A"
-                ? "Switched to mode A (at screen): call show_sources before answering vault questions; when editing, show the content and ask the user to say \"confirm\"."
-                : "Switched to mode B (away from screen): after open_note, only say the note name, never the content; when editing, read only a summary of the change, never the full text, and wait for the user to say \"confirm\".",
+            instruction: modeInstruction(mode),
           };
         }
 

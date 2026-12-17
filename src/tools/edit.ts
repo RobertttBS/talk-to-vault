@@ -147,6 +147,22 @@ export class EditSession {
     this.activeProposal.confirmed = isConfirmUtterance(text);
   }
 
+  /** A press of Confirm in the panel: the same as saying "confirm" for this proposal. */
+  confirmProposal(proposalId: string): boolean {
+    const p = this.activeProposal;
+    if (!p || p.used || p.proposalId !== proposalId) return false;
+    p.confirmed = true;
+    return true;
+  }
+
+  /** A press of Cancel in the panel: the proposal can no longer be applied. */
+  cancelProposal(proposalId: string): boolean {
+    const p = this.activeProposal;
+    if (!p || p.used || p.proposalId !== proposalId) return false;
+    this.activeProposal = null;
+    return true;
+  }
+
   async propose_edit(params: {
     path: string;
     newContent: string;

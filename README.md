@@ -15,13 +15,14 @@ Powered by the Gemini Live API. You bring your own API key. There is no backend 
 - **Works away from the screen.** Two modes:
   - **Mode A (at screen):** sources and edit proposals are shown in the side panel.
   - **Mode B (away from screen):** it only says note names, and it reads a short summary of an edit instead of the full text.
-  - Say "I'm leaving the screen" to switch to mode B, and "I'm back" to switch to mode A.
+  - Say "I'm leaving the screen" to switch to mode B, and "I'm back" to switch to mode A, or press **Switch mode** in the side panel.
 - **Keeps private folders private.** Notes in excluded folders are never searched, read, edited, or sent.
 - **Handles mixed languages.** It answers in the language you speak, including Chinese mixed with English. Note names and terms are kept as written.
 
 ## Edit safety
 
-- An edit is a proposal first. In mode A the side panel shows the new and old content.
+- An edit is a proposal first. In mode A the side panel shows it as a diff: added lines in green, removed lines in red and struck through, and unchanged parts folded. The whole new note is one click away.
+- You can also press **Confirm and save** or **Cancel** under the proposal instead of speaking. Cancel withdraws the proposal, so a later "confirm" cannot apply it.
 - Each proposal counts the lines it removes. The assistant says the number in both modes, and an edit that deletes a large part of the note is flagged with a warning before you confirm.
 - The note is written only after you say "confirm" (確認 or 确认 also work) on its own. A sentence that only contains the word, such as "don't confirm" or 「我想確認一下」, does not count, and neither does saying it before the proposal exists.
 - Each proposal can be applied once.

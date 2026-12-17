@@ -348,3 +348,48 @@ test("12. excluded folders changed mid-session apply to the next tool call", asy
   dispatcher.onInputTranscription("確認");
   assert.deepEqual(await dispatcher.call("apply_edit", { proposalId: proposed.proposalId }), { error: "excluded" });
 });
+
+test("13. Confirm and Cancel buttons in the panel save or withdraw the proposal", async (t) => {
+  const { io, vaultDir, cleanup } = createTempVaultCopy();
+  t.after(cleanup);
+
+  const targetRel = "Notes/會議紀錄 - 韌體週會.md";
+  const targetAbs = path.join(vaultDir, targetRel);
+  const original = fs.readFileSync(targetAbs, "utf8");
+  const fake = createFakeHost();
+  const dispatcher = new ToolDispatcher(io, EXCLUDED, BACKUP_DIR, fake.host);
+
+  // Cancel: the proposal is gone, the panel is cleared, and a later spoken "確認" cannot apply it.
+  const first = (await dispatcher.call("propose_edit", { path: targetRel, newContent: "cancelled\n" })) as {
+    proposalId: string;
+  };
+  assert.equal(dispatcher.cancelFromPanel("wrong-id"), false);
+  assert.equal(dispatcher.cancelFromPanel(first.proposalId), true);
+  assert.equal(fake.proposals.at(-1), null);
+  dispatcher.onInputTranscription("確認");
+  assert.deepEqual(await dispatcher.call("apply_edit", { proposalId: first.proposalId }), {
+    error: "proposal_not_found",
+  });
+  assert.equal(fs.readFileSync(targetAbs, "utf8"), original);
+
+  // Confirm: saves at once, without a spoken confirmation, and clears the panel.
+  const second = (await dispatcher.call("propose_edit", { path: targetRel, newContent: "saved\n" })) as {
+    proposalId: string;
+  };
+  const saved = (await dispatcher.confirmFromPanel(second.proposalId)) as { ok?: boolean };
+  assert.equal(saved.ok, true);
+  assert.equal(fs.readFileSync(targetAbs, "utf8"), "saved\n");
+  assert.equal(fake.proposals.at(-1), null);
+  // A second press does nothing.
+  assert.deepEqual(await dispatcher.confirmFromPanel(second.proposalId), { error: "proposal_not_found" });
+
+  // A failed save withdraws the proposal, so it cannot be applied later.
+  const third = (await dispatcher.call("propose_edit", { path: targetRel, newContent: "third\n" })) as {
+    proposalId: string;
+  };
+  fs.writeFileSync(targetAbs, "changed elsewhere\n");
+  assert.deepEqual(await dispatcher.confirmFromPanel(third.proposalId), { error: "content_changed" });
+  assert.deepEqual(await dispatcher.call("apply_edit", { proposalId: third.proposalId }), {
+    error: "proposal_not_found",
+  });
+});
