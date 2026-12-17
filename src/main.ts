@@ -1,5 +1,7 @@
 import {
   App,
+  FuzzySuggestModal,
+  Modal,
   Notice,
   Platform,
   Plugin,
@@ -15,6 +17,8 @@ import type { EditProposalPreview, Host } from "./live/dispatch.ts";
 import { testConnection } from "./live/errors.ts";
 import { LiveSession } from "./live/gemini-live.ts";
 import type { VoiceMode } from "./live/prompt.ts";
+import { guessNotePaths, listBackups, restoreBackup } from "./tools/backups.ts";
+import type { BackupEntry } from "./tools/backups.ts";
 import { EditSession } from "./tools/edit.ts";
 import { normalizePath } from "./tools/vault.ts";
 import type { NoteMetadata, VaultIO } from "./tools/vault.ts";
@@ -22,6 +26,7 @@ import {
   VIEW_TYPE_VOICE,
   VoiceView,
   createInitialViewState,
+  renderDiff,
 } from "./view.ts";
 import type { VoiceViewActions, VoiceViewState } from "./view.ts";
 
@@ -122,6 +127,122 @@ class ObsidianVaultIO implements VaultIO {
         await this.app.vault.adapter.mkdir(prefix);
       }
     }
+  }
+}
+
+function formatBackupTime(ms: number): string {
+  return new Date(ms).toLocaleString();
+}
+
+class BackupSuggestModal extends FuzzySuggestModal<BackupEntry> {
+  private readonly backups: BackupEntry[];
+  private readonly onPick: (entry: BackupEntry) => void;
+
+  constructor(
+    app: App,
+    backups: BackupEntry[],
+    onPick: (entry: BackupEntry) => void,
+  ) {
+    super(app);
+    this.backups = backups;
+    this.onPick = onPick;
+    this.setPlaceholder("Pick a backup to restore (newest first)");
+  }
+
+  getItems(): BackupEntry[] {
+    return this.backups;
+  }
+
+  getItemText(entry: BackupEntry): string {
+    const where = entry.notePath ?? `${entry.name} (note path not recorded)`;
+    return `${where} · ${formatBackupTime(entry.createdAt)}`;
+  }
+
+  onChooseItem(entry: BackupEntry): void {
+    this.onPick(entry);
+  }
+}
+
+class NotePathSuggestModal extends FuzzySuggestModal<string> {
+  private readonly paths: string[];
+  private readonly onPick: (path: string) => void;
+
+  constructor(
+    app: App,
+    paths: string[],
+    onPick: (path: string) => void,
+  ) {
+    super(app);
+    this.paths = paths;
+    this.onPick = onPick;
+    this.setPlaceholder("Several notes match this backup. Pick the one to restore.");
+  }
+
+  getItems(): string[] {
+    return this.paths;
+  }
+
+  getItemText(path: string): string {
+    return path;
+  }
+
+  onChooseItem(path: string): void {
+    this.onPick(path);
+  }
+}
+
+class RestoreConfirmModal extends Modal {
+  private readonly notePath: string;
+  private readonly backupTime: number;
+  private readonly currentContent: string | null;
+  private readonly backupContent: string;
+  private readonly onConfirm: () => void;
+
+  constructor(
+    app: App,
+    notePath: string,
+    backupTime: number,
+    currentContent: string | null,
+    backupContent: string,
+    onConfirm: () => void,
+  ) {
+    super(app);
+    this.notePath = notePath;
+    this.backupTime = backupTime;
+    this.currentContent = currentContent;
+    this.backupContent = backupContent;
+    this.onConfirm = onConfirm;
+  }
+
+  onOpen(): void {
+    const { contentEl } = this;
+    this.titleEl.setText("Restore from backup?");
+    contentEl.createEl("p", {
+      text:
+        this.currentContent === null
+          ? `${this.notePath} no longer exists. Restoring creates it again with the version from ${formatBackupTime(this.backupTime)}.`
+          : `This replaces ${this.notePath} with the version from ${formatBackupTime(this.backupTime)}. The current content is backed up first, so you can restore it again from this command.`,
+    });
+    const diffBox = contentEl.createEl("div");
+    diffBox.style.maxHeight = "50vh";
+    diffBox.style.overflowY = "auto";
+    renderDiff(diffBox, this.currentContent ?? "", this.backupContent);
+    const buttons = contentEl.createEl("div");
+    buttons.style.display = "flex";
+    buttons.style.justifyContent = "flex-end";
+    buttons.style.gap = "8px";
+    buttons.style.marginTop = "12px";
+    buttons.createEl("button", { text: "Cancel" }).addEventListener("click", () => this.close());
+    buttons
+      .createEl("button", { text: "Restore", cls: "mod-cta" })
+      .addEventListener("click", () => {
+        this.close();
+        this.onConfirm();
+      });
+  }
+
+  onClose(): void {
+    this.contentEl.empty();
   }
 }
 
@@ -249,6 +370,14 @@ export default class ObsidianVoicePlugin extends Plugin {
       name: "Start or stop voice session",
       callback: () => {
         void this.toggleSession();
+      },
+    });
+
+    this.addCommand({
+      id: "restore-from-backup",
+      name: "Restore a note from a backup",
+      callback: () => {
+        void this.openRestorePicker();
       },
     });
 
@@ -435,6 +564,53 @@ export default class ObsidianVoicePlugin extends Plugin {
     const mode: VoiceMode = this.mode === "A" ? "B" : "A";
     this.setMode(mode);
     this.session?.sendSystemText(`(System message: the user switched modes in the panel. ${modeInstruction(mode)})`);
+  }
+
+  private async openRestorePicker(): Promise<void> {
+    const backups = await listBackups(this.io, this.backupDir);
+    if (backups.length === 0) {
+      new Notice("There are no backups yet. A backup is made each time an AI edit is saved, and kept for 7 days.");
+      return;
+    }
+    new BackupSuggestModal(this.app, backups, (entry) => {
+      void this.pickRestoreTarget(entry);
+    }).open();
+  }
+
+  private async pickRestoreTarget(entry: BackupEntry): Promise<void> {
+    const candidates = await guessNotePaths(this.io, entry);
+    if (candidates.length === 1) {
+      await this.confirmRestore(entry, candidates[0]);
+    } else if (candidates.length === 0) {
+      new Notice(`No note named "${entry.name}" was found, so this backup can't be matched to a note.`);
+    } else {
+      new NotePathSuggestModal(this.app, candidates, (path) => {
+        void this.confirmRestore(entry, path);
+      }).open();
+    }
+  }
+
+  private async confirmRestore(entry: BackupEntry, notePath: string): Promise<void> {
+    if (!(await this.io.exists(entry.backupPath))) {
+      new Notice("This backup file is gone.");
+      return;
+    }
+    const backupContent = await this.io.read(entry.backupPath);
+    const currentContent = (await this.io.exists(notePath)) ? await this.io.read(notePath) : null;
+    if (currentContent === backupContent) {
+      new Notice(`${notePath} already matches this backup.`);
+      return;
+    }
+    new RestoreConfirmModal(this.app, notePath, entry.createdAt, currentContent, backupContent, () => {
+      void (async () => {
+        const result = await restoreBackup(this.io, this.backupDir, entry, notePath);
+        if ("ok" in result) {
+          new Notice(`Restored ${result.path}.`);
+        } else {
+          new Notice("This backup file is gone.");
+        }
+      })();
+    }).open();
   }
 
   private async toggleSession(): Promise<void> {

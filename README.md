@@ -29,6 +29,7 @@ Powered by the Gemini Live API. You bring your own API key. There is no backend 
 - If the note changed since the proposal was made, the edit is refused.
 - Before each write, the old version is saved in the plugin folder (`.obsidian/plugins/talk-to-vault/backups/`). Backups are kept for 7 days.
 - "Undo" restores the last edit made in the current session. If the note was changed after that edit, undo is refused so your later changes are not overwritten.
+- After a session has ended, run **Talk to Vault: Restore a note from a backup** from the command palette. Pick a backup, check the diff, and press Restore. The note's current content is backed up first, so a restore can be reversed the same way.
 
 ## Requirements
 

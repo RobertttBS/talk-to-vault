@@ -10,6 +10,45 @@ export interface VoiceViewActions {
   toggleMode(): void;
 }
 
+/** Shows what changes between two versions of a note: added, removed, and folded unchanged lines. */
+export function renderDiff(parent: HTMLElement, oldContent: string, newContent: string): void {
+  const rows = compactDiff(lineDiff(oldContent, newContent));
+  const box = parent.createEl("div");
+  box.style.fontFamily = "var(--font-monospace)";
+  box.style.fontSize = "var(--font-smaller)";
+  box.style.border = "1px solid var(--background-modifier-border)";
+  box.style.borderRadius = "4px";
+  box.style.padding = "4px 0";
+  if (rows.length === 0) {
+    box.createEl("div", { text: "(no changes)" }).style.padding = "0 8px";
+    return;
+  }
+  for (const row of rows) {
+    const line = box.createEl("div");
+    line.style.whiteSpace = "pre-wrap";
+    line.style.wordBreak = "break-word";
+    line.style.padding = "0 8px";
+    if (row.type === "gap") {
+      line.setText(`… ${row.count} unchanged line${row.count === 1 ? "" : "s"}`);
+      line.style.color = "var(--text-muted)";
+      continue;
+    }
+    if (row.type === "add") {
+      line.setText(`+ ${row.text}`);
+      line.style.color = "var(--text-success)";
+      line.style.background = "rgba(var(--color-green-rgb), 0.1)";
+    } else if (row.type === "del") {
+      line.setText(`− ${row.text}`);
+      line.style.color = "var(--text-error)";
+      line.style.background = "rgba(var(--color-red-rgb), 0.1)";
+      line.style.textDecoration = "line-through";
+    } else {
+      line.setText(`  ${row.text}`);
+      line.style.color = "var(--text-muted)";
+    }
+  }
+}
+
 export const VIEW_TYPE_VOICE = "talk-to-vault-view";
 
 export interface TranscriptEntry {
@@ -223,7 +262,7 @@ export class VoiceView extends ItemView {
       this.actions.cancelEdit(id);
     });
 
-    this.renderDiff(this.proposalEl, proposal.oldContent, proposal.newContent);
+    renderDiff(this.proposalEl, proposal.oldContent, proposal.newContent);
 
     const full = this.proposalEl.createEl("details");
     full.createEl("summary", { text: "Show the whole new note" });
@@ -232,44 +271,6 @@ export class VoiceView extends ItemView {
     newPre.style.padding = "8px";
     newPre.style.border = "1px solid var(--background-modifier-border)";
     newPre.style.borderRadius = "4px";
-  }
-
-  private renderDiff(parent: HTMLElement, oldContent: string, newContent: string): void {
-    const rows = compactDiff(lineDiff(oldContent, newContent));
-    const box = parent.createEl("div");
-    box.style.fontFamily = "var(--font-monospace)";
-    box.style.fontSize = "var(--font-smaller)";
-    box.style.border = "1px solid var(--background-modifier-border)";
-    box.style.borderRadius = "4px";
-    box.style.padding = "4px 0";
-    if (rows.length === 0) {
-      box.createEl("div", { text: "(no changes)" }).style.padding = "0 8px";
-      return;
-    }
-    for (const row of rows) {
-      const line = box.createEl("div");
-      line.style.whiteSpace = "pre-wrap";
-      line.style.wordBreak = "break-word";
-      line.style.padding = "0 8px";
-      if (row.type === "gap") {
-        line.setText(`… ${row.count} unchanged line${row.count === 1 ? "" : "s"}`);
-        line.style.color = "var(--text-muted)";
-        continue;
-      }
-      if (row.type === "add") {
-        line.setText(`+ ${row.text}`);
-        line.style.color = "var(--text-success)";
-        line.style.background = "rgba(var(--color-green-rgb), 0.1)";
-      } else if (row.type === "del") {
-        line.setText(`− ${row.text}`);
-        line.style.color = "var(--text-error)";
-        line.style.background = "rgba(var(--color-red-rgb), 0.1)";
-        line.style.textDecoration = "line-through";
-      } else {
-        line.setText(`  ${row.text}`);
-        line.style.color = "var(--text-muted)";
-      }
-    }
   }
 
   private renderTranscripts(): void {

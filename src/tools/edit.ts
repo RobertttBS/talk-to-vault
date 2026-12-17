@@ -7,6 +7,7 @@ import {
   resolveNote,
 } from "./vault.ts";
 import type { ExcludedFoldersSource, VaultIO } from "./vault.ts";
+import { writeBackup } from "./backups.ts";
 
 const BACKUP_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -124,7 +125,6 @@ export class EditSession {
   private readonly excludedSource: ExcludedFoldersSource;
   private readonly backupDir: string;
   private proposalCounter = 0;
-  private backupCounter = 0;
   private activeProposal: EditProposal | null = null;
   private undoStack: UndoEntry[] = [];
 
@@ -236,12 +236,7 @@ export class EditSession {
 
     proposal.used = true;
 
-    const timestamp = Date.now();
-    const seq = ++this.backupCounter;
-    const name = Array.from(basenameNoExt(proposal.path)).slice(0, 40).join("");
-    const backupPath = `${this.backupDir}/${timestamp}-${seq}--${name}.bak`;
-
-    await this.io.write(backupPath, proposal.oldContent);
+    const backupPath = await writeBackup(this.io, this.backupDir, proposal.path, proposal.oldContent);
     await this.io.write(proposal.path, proposal.newContent);
 
     this.undoStack.push({
