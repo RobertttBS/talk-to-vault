@@ -1,6 +1,6 @@
 {
   "name": "talk-to-vault",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "license": "MIT",
   "description": "Voice assistant plugin for Obsidian",
   "main": "main.js",
