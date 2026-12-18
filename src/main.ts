@@ -1007,6 +1007,11 @@ export default class ObsidianVoicePlugin extends Plugin {
       roles,
       selectedRoleId,
     };
+    // Retired default model: move to the new default (a custom model is kept).
+    if (this.settings.model === "gemini-4-live") {
+      this.settings.model = DEFAULT_SETTINGS.model;
+      await this.saveSettings();
+    }
     // Move a plain-text key from earlier builds into secret storage.
     const legacy = (loaded as { apiKey?: string } | null)?.apiKey?.trim();
     delete (this.settings as { apiKey?: string }).apiKey;
