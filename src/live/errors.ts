@@ -78,7 +78,7 @@ export function testConnection(params: {
       () => finish({ ok: false, message: "Gemini did not answer. Check your internet connection and try again." }),
       params.timeoutMs ?? 10_000,
     );
-    const model = params.model.trim() || "gemini-4-live";
+    const model = params.model.trim() || "gemini-live-1";
     ws.onopen = () => {
       ws.send(
         JSON.stringify({

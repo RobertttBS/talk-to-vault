@@ -61,7 +61,7 @@ interface ObsidianVoiceSettings {
 
 const DEFAULT_SETTINGS: ObsidianVoiceSettings = {
   apiKeySecret: "",
-  model: "gemini-4-live",
+  model: "gemini-live-1",
   excludedFolders: [],
   roles: [],
   selectedRoleId: VAULT_ROLE_ID,
@@ -572,10 +572,10 @@ class ObsidianVoiceSettingTab extends PluginSettingTab {
             render: (setting) => {
               setting.addText((text) =>
                 text
-                  .setPlaceholder("gemini-4-live")
+                  .setPlaceholder("gemini-live-1")
                   .setValue(this.plugin.settings.model)
                   .onChange(async (value) => {
-                    this.plugin.settings.model = value.trim() || "gemini-4-live";
+                    this.plugin.settings.model = value.trim() || "gemini-live-1";
                     await this.plugin.saveSettings();
                   }),
               );

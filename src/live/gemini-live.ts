@@ -108,7 +108,7 @@ interface GeminiServerMessage {
 }
 
 function normalizeModelName(model: string): string {
-  const trimmed = model.trim() || "gemini-4-live";
+  const trimmed = model.trim() || "gemini-live-1";
   return trimmed.startsWith("models/") ? trimmed : `models/${trimmed}`;
 }
 

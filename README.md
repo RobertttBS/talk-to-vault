@@ -68,7 +68,7 @@ On Google's free tier, Google may use what you say and the notes the assistant r
 |---|---|
 | **Gemini API key** | Paste your key. Obsidian keeps it in its secret storage. |
 | **Advanced → Use an existing secret** | Pick a secret that already holds your key. |
-| **Advanced → Model** | The Gemini Live model. Default: `gemini-4-live`. |
+| **Advanced → Model** | The Gemini Live model. Default: `gemini-live-1`. |
 | **Excluded folders** | One folder path per line, not case-sensitive. Notes in these folders are never searched, read, or edited. Changes apply right away, also during a voice session. |
 
 ## Usage
