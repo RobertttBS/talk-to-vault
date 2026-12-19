@@ -565,6 +565,24 @@ body:not(.is-mobile) .mod-right-split .ttv-dock-wrap {
   }
 }
 
+/* Settings: on iPad the row stays side by side and the info column (min-width 0)
+   gets squeezed to one char per line. Keep it readable and wrap the control below.
+   flex-basis 0 (not a length) so the column layout under 400px keeps content height. */
+.setting-item.ttv-setting {
+  flex-wrap: wrap;
+}
+.ttv-setting .setting-item-info {
+  flex: 1 1 0;
+  min-width: min(100%, 12em);
+}
+.ttv-setting .setting-item-control {
+  flex-wrap: wrap;
+}
+.ttv-setting .setting-item-control textarea {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
 /* Settings: API key guide and advanced section */
 .ttv-key-guide,
 .ttv-advanced {

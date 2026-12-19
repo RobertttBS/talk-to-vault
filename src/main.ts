@@ -1,4 +1,5 @@
 import {
+  AbstractInputSuggest,
   App,
   FuzzySuggestModal,
   Modal,
@@ -40,7 +41,7 @@ import type { Role } from "./roles.ts";
 import { guessNotePaths, listBackups, restoreBackup } from "./tools/backups.ts";
 import type { BackupEntry } from "./tools/backups.ts";
 import { EditSession } from "./tools/edit.ts";
-import { normalizePath } from "./tools/vault.ts";
+import { isExcluded, normalizePath } from "./tools/vault.ts";
 import type { NoteMetadata, VaultIO } from "./tools/vault.ts";
 import {
   VIEW_TYPE_VOICE,
@@ -275,6 +276,32 @@ class BackupSuggestModal extends FuzzySuggestModal<BackupEntry> {
   }
 }
 
+class FolderInputSuggest extends AbstractInputSuggest<string> {
+  private readonly onPick: (path: string) => void;
+
+  constructor(app: App, inputEl: HTMLInputElement, onPick: (path: string) => void) {
+    super(app, inputEl);
+    this.onPick = onPick;
+  }
+
+  protected getSuggestions(query: string): string[] {
+    const q = query.toLowerCase();
+    return this.app.vault.getAllFolders(false).map((f) => f.path)
+      .filter((p) => p.toLowerCase().includes(q))
+      .sort((a, b) => a.localeCompare(b));
+  }
+
+  renderSuggestion(path: string, el: HTMLElement): void {
+    el.setText(path);
+  }
+
+  selectSuggestion(path: string): void {
+    this.onPick(path);
+    this.setValue("");
+    this.close();
+  }
+}
+
 class NotePathSuggestModal extends FuzzySuggestModal<string> {
   private readonly paths: string[];
   private readonly onPick: (path: string) => void;
@@ -366,6 +393,21 @@ type LocalPageItem = Omit<SettingDefinitionPage, "items"> & {
 };
 type LocalSettingItem = LocalRenderItem | LocalGroup | LocalPageItem;
 
+// Obsidian 1.13+ renders getSettingDefinitions() itself, so styling hooks go on each row.
+function tagRows<T extends LocalSettingItem>(items: readonly T[]): T[] {
+  return items.map((item) => {
+    if ("type" in item) return { ...item, items: item.items && tagRows(item.items) };
+    const render = item.render;
+    return {
+      ...item,
+      render: (setting: Setting) => {
+        setting.settingEl.addClass("ttv-setting");
+        return render(setting);
+      },
+    };
+  }) as T[];
+}
+
 class ObsidianVoiceSettingTab extends PluginSettingTab {
   private readonly plugin: ObsidianVoicePlugin;
   private excludedEl: HTMLTextAreaElement | null = null;
@@ -382,7 +424,7 @@ class ObsidianVoiceSettingTab extends PluginSettingTab {
   }
 
   getSettingDefinitions(): SettingDefinitionItem[] {
-    return this.buildSettingDefinitions();
+    return tagRows(this.buildSettingDefinitions());
   }
 
   display(): void {
@@ -411,7 +453,7 @@ class ObsidianVoiceSettingTab extends PluginSettingTab {
     this.keyInput = null;
     this.testSetting = null;
 
-    this.renderLegacyItems(containerEl, this.buildSettingDefinitions());
+    this.renderLegacyItems(containerEl, tagRows(this.buildSettingDefinitions()));
   }
 
   private renderLegacyItems(parent: HTMLElement, items: readonly LocalSettingItem[]): void {
@@ -588,6 +630,7 @@ class ObsidianVoiceSettingTab extends PluginSettingTab {
         desc: "One folder path per line. Notes in these folders are never searched, read, or edited.",
         render: (setting) => {
           let areaEl: HTMLTextAreaElement | null = null;
+          let suggest: FolderInputSuggest | null = null;
           setting.addTextArea((area) => {
             area
               .setPlaceholder("Private\nJournal/Secret")
@@ -602,7 +645,19 @@ class ObsidianVoiceSettingTab extends PluginSettingTab {
               void this.commitExcludedFolders();
             });
           });
+          setting.addText((text) => {
+            text.setPlaceholder("Add folder…");
+            suggest = new FolderInputSuggest(this.app, text.inputEl, (path) => {
+              if (!areaEl || this.excludedEl !== areaEl) return;
+              const lines = areaEl.value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+              if (isExcluded(path, lines)) return; // already covered, matched like the real filter
+              areaEl.value = [...lines, path].join("\n");
+              this.excludedDirty = true;
+              void this.commitExcludedFolders();
+            });
+          });
           return () => {
+            suggest?.close();
             if (this.excludedEl === areaEl) {
               void this.commitExcludedFolders();
               this.excludedEl = null;
