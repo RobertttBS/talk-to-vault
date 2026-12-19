@@ -49,11 +49,9 @@ Use the **Role** menu at the top of the side panel to choose who you are talking
 
 ## Installation
 
-Talk to Vault is not in the Community plugins directory yet. To install it manually:
-
-1. Download `main.js`, `manifest.json`, and `styles.css` from the latest release.
-2. Put them in `<your vault>/.obsidian/plugins/talk-to-vault/`.
-3. Reload Obsidian, and enable **Talk to Vault** in **Settings → Community plugins**.
+1. In Obsidian, open **Settings → Community plugins** and select **Browse**.
+2. Search for **Talk to Vault**, then select **Install**.
+3. Select **Enable**.
 
 ## Setup
 
