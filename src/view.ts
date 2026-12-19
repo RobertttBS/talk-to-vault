@@ -21,6 +21,7 @@ export interface VoiceViewActions {
   manageRoles(): void;
   toggleSession(): void;
   togglePause(): void;
+  saveConversation(): void;
 }
 
 /** Shows what changes between two versions of a note: added, removed, and folded unchanged lines. */
@@ -70,6 +71,7 @@ export interface VoiceViewState {
   hideAiSubtitles: boolean;
   aiTurnRevealed: boolean;
   transcripts: TranscriptEntry[];
+  transcriptSaved: boolean;
   openTurnSpeaker: "user" | "ai" | null;
   sources: string[];
   proposal: EditProposalPreview | null;
@@ -91,6 +93,7 @@ export function createInitialViewState(
     hideAiSubtitles: false,
     aiTurnRevealed: false,
     transcripts: [],
+    transcriptSaved: false,
     openTurnSpeaker: null,
     sources: [],
     proposal: null,
@@ -106,6 +109,7 @@ export class VoiceView extends ItemView {
   private roleNameEl: HTMLElement | null = null;
   private roleChevronEl: HTMLElement | null = null;
   private modeBtnEl: HTMLButtonElement | null = null;
+  private saveBtnEl: HTMLButtonElement | null = null;
 
   private bodyEl: HTMLElement | null = null;
   private transcriptListEl: HTMLElement | null = null;
@@ -117,6 +121,9 @@ export class VoiceView extends ItemView {
 
   private dockNoteEl: HTMLElement | null = null;
   private startBtnEl: HTMLButtonElement | null = null;
+  private dockSaveBtnEl: HTMLButtonElement | null = null;
+  private dockSaveIconEl: HTMLElement | null = null;
+  private dockSaveTextEl: HTMLElement | null = null;
   private activeRowEl: HTMLElement | null = null;
   private dockStatusEl: HTMLElement | null = null;
   private pauseBtnEl: HTMLButtonElement | null = null;
@@ -150,6 +157,7 @@ export class VoiceView extends ItemView {
     this.roleNameEl = null;
     this.roleChevronEl = null;
     this.modeBtnEl = null;
+    this.saveBtnEl = null;
     this.bodyEl = null;
     this.transcriptListEl = null;
     this.activeTranscriptTextEl = null;
@@ -158,6 +166,9 @@ export class VoiceView extends ItemView {
     this.proposalEl = null;
     this.dockNoteEl = null;
     this.startBtnEl = null;
+    this.dockSaveBtnEl = null;
+    this.dockSaveIconEl = null;
+    this.dockSaveTextEl = null;
     this.activeRowEl = null;
     this.dockStatusEl = null;
     this.pauseBtnEl = null;
@@ -192,8 +203,20 @@ export class VoiceView extends ItemView {
     });
     this.modeBtnEl.addEventListener("click", () => this.actions.toggleMode());
 
+    this.saveBtnEl = topbar.createEl("button", {
+      cls: "ttv-save-btn",
+      attr: {
+        type: "button",
+        "aria-label": "Save conversation as note",
+        title: "Save conversation as note",
+      },
+    });
+    setIcon(this.saveBtnEl, "download");
+    this.saveBtnEl.addEventListener("click", () => this.actions.saveConversation());
+
     this.renderRolePill();
     this.updateModeButton();
+    this.updateSaveButton();
 
     // 2. Scrollable body
     this.bodyEl = root.createDiv({ cls: "ttv-body" });
@@ -226,6 +249,17 @@ export class VoiceView extends ItemView {
       this.lastStartClickAt = Date.now();
       this.actions.toggleSession();
     });
+
+    this.dockSaveBtnEl = dockPill.createEl("button", {
+      cls: "ttv-dock-save-btn",
+      attr: { type: "button" },
+    });
+    this.dockSaveIconEl = this.dockSaveBtnEl.createSpan({
+      cls: "ttv-dock-save-icon",
+      attr: { "aria-hidden": "true" },
+    });
+    this.dockSaveTextEl = this.dockSaveBtnEl.createSpan();
+    this.dockSaveBtnEl.addEventListener("click", () => this.actions.saveConversation());
 
     this.activeRowEl = dockPill.createDiv({ cls: "ttv-dock-active" });
     const statusWrap = this.activeRowEl.createDiv({ cls: "ttv-dock-status-wrap" });
@@ -353,6 +387,45 @@ export class VoiceView extends ItemView {
     this.modeBtnEl.setAttribute("title", label);
   }
 
+  private hasTranscriptText(): boolean {
+    return this.state.transcripts.some((t) => t.text.trim().length > 0);
+  }
+
+  private updateSaveButton(): void {
+    if (this.saveBtnEl) {
+      const saved = this.state.transcriptSaved;
+      this.saveBtnEl.disabled = !this.hasTranscriptText() || saved;
+      const label = saved ? "Conversation saved" : "Save conversation as note";
+      this.saveBtnEl.setAttribute("aria-label", label);
+      this.saveBtnEl.setAttribute("title", label);
+    }
+    this.updateDockSaveButton();
+  }
+
+  private updateDockSaveButton(): void {
+    if (!this.dockSaveBtnEl) return;
+    const active = this.state.sessionActive;
+    const hasText = this.hasTranscriptText();
+    this.dockSaveBtnEl.hidden = active || !hasText;
+    const saved = this.state.transcriptSaved;
+    this.dockSaveBtnEl.disabled = saved;
+    if (this.dockSaveBtnEl.dataset.saved !== String(saved)) {
+      this.dockSaveBtnEl.dataset.saved = String(saved);
+      if (this.dockSaveIconEl) {
+        this.dockSaveIconEl.empty();
+        setIcon(this.dockSaveIconEl, saved ? "check" : "download");
+      }
+      if (this.dockSaveTextEl) {
+        this.dockSaveTextEl.setText(saved ? "Saved" : "Save");
+      }
+    }
+  }
+
+  refreshSaveState(): void {
+    this.updateSaveButton();
+    this.updateDock();
+  }
+
   private updateDock(): void {
     const wasAtBottom = this.isTranscriptAtBottom();
     const active = this.state.sessionActive;
@@ -365,6 +438,7 @@ export class VoiceView extends ItemView {
     if (this.startBtnEl) {
       this.startBtnEl.hidden = active;
     }
+    this.updateDockSaveButton();
     if (this.activeRowEl) {
       this.activeRowEl.hidden = !active;
     }
@@ -554,20 +628,20 @@ export class VoiceView extends ItemView {
         text: role.id === VAULT_ROLE_ID ? "Ask me anything in your notes" : "Ready when you are",
         cls: "ttv-empty-tagline",
       });
-      return;
+    } else {
+      this.transcriptListEl.removeClass("ttv-is-empty");
+      this.state.transcripts.forEach((entry, idx) => {
+        const row = this.createTranscriptRow(entry);
+        if (
+          idx === this.state.transcripts.length - 1 &&
+          this.state.openTurnSpeaker === entry.speaker
+        ) {
+          this.activeTranscriptTextEl = row.textEl;
+        }
+      });
+      this.scrollTranscript(true);
     }
-
-    this.transcriptListEl.removeClass("ttv-is-empty");
-    this.state.transcripts.forEach((entry, idx) => {
-      const row = this.createTranscriptRow(entry);
-      if (
-        idx === this.state.transcripts.length - 1 &&
-        this.state.openTurnSpeaker === entry.speaker
-      ) {
-        this.activeTranscriptTextEl = row.textEl;
-      }
-    });
-    this.scrollTranscript(true);
+    this.updateSaveButton();
   }
 
   private createTranscriptRow(
@@ -618,6 +692,7 @@ export class VoiceView extends ItemView {
     if (!chunk) return;
     const wasAtBottom = this.isTranscriptAtBottom();
     this.appendTranscriptText(speaker, chunk);
+    this.updateSaveButton();
     this.scrollTranscript(wasAtBottom);
   }
 
@@ -685,6 +760,7 @@ export class VoiceView extends ItemView {
     this.state.hideAiSubtitles = hideAiSubtitles;
     this.state.aiTurnRevealed = false;
     this.state.transcripts = [];
+    this.state.transcriptSaved = false;
     this.state.openTurnSpeaker = null;
     this.state.sources = [];
     this.state.proposal = null;

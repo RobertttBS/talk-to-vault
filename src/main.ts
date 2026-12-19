@@ -23,6 +23,12 @@ import type {
 } from "obsidian";
 import { ToolDispatcher, modeInstruction } from "./live/dispatch.ts";
 import type { EditProposalPreview, Host } from "./live/dispatch.ts";
+import {
+  DEFAULT_FRONTMATTER_TEMPLATE,
+  buildConversationNote,
+  conversationFileName,
+} from "./export.ts";
+import type { BodyStyle } from "./export.ts";
 import { testConnection } from "./live/errors.ts";
 import { LiveSession } from "./live/gemini-live.ts";
 import type { VoiceMode } from "./live/prompt.ts";
@@ -58,6 +64,8 @@ interface ObsidianVoiceSettings {
   excludedFolders: string[];
   roles: Role[];
   selectedRoleId: string;
+  bodyStyle: BodyStyle;
+  frontmatterTemplate: string;
 }
 
 const DEFAULT_SETTINGS: ObsidianVoiceSettings = {
@@ -66,6 +74,8 @@ const DEFAULT_SETTINGS: ObsidianVoiceSettings = {
   excludedFolders: [],
   roles: [],
   selectedRoleId: VAULT_ROLE_ID,
+  bodyStyle: "callout",
+  frontmatterTemplate: DEFAULT_FRONTMATTER_TEMPLATE,
 };
 
 class ObsidianVaultIO implements VaultIO {
@@ -667,6 +677,44 @@ class ObsidianVoiceSettingTab extends PluginSettingTab {
       },
       {
         type: "group",
+        heading: "Save conversation",
+        items: [
+          {
+            name: "Body style",
+            desc: "Format of notes made by Save conversation as note. The note goes to the folder set in Obsidian's Files and links → Default location for new notes.",
+            render: (setting) => {
+              setting.addDropdown((dropdown) =>
+                dropdown
+                  .addOption("callout", "Callout")
+                  .addOption("plain", "Plain")
+                  .setValue(this.plugin.settings.bodyStyle)
+                  .onChange(async (value) => {
+                    this.plugin.settings.bodyStyle = value === "plain" ? "plain" : "callout";
+                    await this.plugin.saveSettings();
+                  }),
+              );
+            },
+          },
+          {
+            name: "Frontmatter template",
+            desc: "Leave empty for no frontmatter. Variables: {{date}} {{time}} {{role}} {{mode}} {{sources}}",
+            render: (setting) => {
+              setting.addTextArea((area) => {
+                area
+                  .setPlaceholder("Empty = no frontmatter")
+                  .setValue(this.plugin.settings.frontmatterTemplate)
+                  .onChange(async (value) => {
+                    this.plugin.settings.frontmatterTemplate = value;
+                    await this.plugin.saveSettings();
+                  });
+                area.inputEl.rows = 4;
+              });
+            },
+          },
+        ],
+      },
+      {
+        type: "group",
         heading: "Roles",
         items: [
           ...TEMPLATE_ROLES.map((tmpl): LocalRenderItem => ({
@@ -921,6 +969,10 @@ export default class ObsidianVoicePlugin extends Plugin {
   private ribbonEl: HTMLElement | null = null;
   private activityLabel: string | null = null;
   private lastOpenedNotePath: string | null = null;
+  private lastSessionRole: { name: string; emoji: string } | null = null;
+  private lastSessionMode: VoiceMode | null = null;
+  private transcriptRevision = 0;
+  private savingConversation = false;
   private wakeLock: WakeLockSentinel | null = null;
   private returnedToForegroundAt = 0;
   /** The session that was running when the app was last hidden. */
@@ -980,6 +1032,14 @@ export default class ObsidianVoicePlugin extends Plugin {
       name: "Restore a note from a backup",
       callback: () => {
         void this.openRestorePicker();
+      },
+    });
+
+    this.addCommand({
+      id: "save-conversation",
+      name: "Save conversation as note",
+      callback: () => {
+        void this.saveConversation();
       },
     });
 
@@ -1073,6 +1133,11 @@ export default class ObsidianVoicePlugin extends Plugin {
         : [],
       roles,
       selectedRoleId,
+      bodyStyle: loaded?.bodyStyle === "plain" ? "plain" : "callout",
+      frontmatterTemplate:
+        typeof loaded?.frontmatterTemplate === "string"
+          ? loaded.frontmatterTemplate
+          : DEFAULT_FRONTMATTER_TEMPLATE,
     };
     // Retired default model: move to the new default (a custom model is kept).
     if (this.settings.model === "gemini-4-live") {
@@ -1154,6 +1219,7 @@ export default class ObsidianVoicePlugin extends Plugin {
   private setMode(mode: VoiceMode): void {
     this.mode = mode;
     this.viewState.mode = mode;
+    if (this.session) this.lastSessionMode = mode;
     for (const view of this.getOpenViews()) {
       view.setMode(mode);
     }
@@ -1161,6 +1227,11 @@ export default class ObsidianVoicePlugin extends Plugin {
   }
 
   private appendTranscript(speaker: "user" | "ai", text: string): void {
+    // Empty/whitespace chunks don't change the saved note (export skips them).
+    if (text.trim()) {
+      this.transcriptRevision++;
+      this.viewState.transcriptSaved = false;
+    }
     const views = this.getOpenViews();
     if (views.length > 0) {
       views[0].appendTranscript(speaker, text);
@@ -1215,6 +1286,7 @@ export default class ObsidianVoicePlugin extends Plugin {
     manageRoles: () => this.openSettings(),
     toggleSession: () => void this.toggleSession(),
     togglePause: () => this.togglePause(),
+    saveConversation: () => void this.saveConversation(),
   };
 
   private setSessionActive(active: boolean): void {
@@ -1419,9 +1491,16 @@ export default class ObsidianVoicePlugin extends Plugin {
           emoji: roleDisplayEmoji(sessionRole.emoji),
         }
       : { id: VAULT_ROLE_ID, name: "Vault assistant", emoji: VAULT_ROLE_EMOJI };
+    this.lastSessionRole = {
+      name: this.viewState.sessionRole.name,
+      emoji: this.viewState.sessionRole.emoji,
+    };
+    this.lastSessionMode = this.mode;
+    this.transcriptRevision++;
     this.viewState.hideAiSubtitles = hideAiSubtitles;
     this.viewState.aiTurnRevealed = false;
     this.viewState.transcripts = [];
+    this.viewState.transcriptSaved = false;
     this.viewState.openTurnSpeaker = null;
     this.viewState.sources = [];
     this.viewState.proposal = null;
@@ -1534,6 +1613,63 @@ export default class ObsidianVoicePlugin extends Plugin {
     this.updateStatusBar();
     if (notify) {
       new Notice(reason);
+    }
+  }
+
+  async saveConversation(): Promise<void> {
+    if (this.viewState.transcriptSaved || this.savingConversation) return;
+    const hasText = this.viewState.transcripts.some((t) => t.text.trim().length > 0);
+    if (!hasText) {
+      new Notice("Nothing to save yet.");
+      return;
+    }
+    const role = this.viewState.sessionRole ??
+      this.lastSessionRole ?? { name: "Vault assistant", emoji: VAULT_ROLE_EMOJI };
+    const now = new Date();
+    const content = buildConversationNote({
+      transcripts: this.viewState.transcripts,
+      role,
+      mode: this.session ? this.mode : (this.lastSessionMode ?? this.mode),
+      sources: this.viewState.sources,
+      now,
+      bodyStyle: this.settings.bodyStyle,
+      frontmatterTemplate: this.settings.frontmatterTemplate,
+    });
+    const parent = this.app.fileManager.getNewFileParent(
+      this.app.workspace.getActiveFile()?.path ?? "",
+    );
+    const joinPath = (name: string) =>
+      normalizePath(parent.path === "/" ? name : `${parent.path}/${name}`);
+    const name = conversationFileName(
+      now,
+      (n) => !!this.app.vault.getAbstractFileByPath(joinPath(n)),
+    );
+    const path = joinPath(name);
+    const revision = this.transcriptRevision;
+    this.savingConversation = true;
+    let file;
+    try {
+      file = await this.app.vault.create(path, content);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      new Notice(`Failed to save conversation: ${message}`);
+      console.warn("[talk-to-vault] saveConversation failed:", err);
+      return;
+    } finally {
+      this.savingConversation = false;
+    }
+    // New text that arrived during create() is not in the note, so keep Save enabled.
+    if (revision === this.transcriptRevision) {
+      this.viewState.transcriptSaved = true;
+      for (const view of this.getOpenViews()) {
+        view.refreshSaveState();
+      }
+    }
+    new Notice("Saved conversation to " + path);
+    try {
+      await this.app.workspace.getLeaf("tab").openFile(file);
+    } catch (err) {
+      console.warn("[talk-to-vault] opening saved conversation failed:", err);
     }
   }
 }

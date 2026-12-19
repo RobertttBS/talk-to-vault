@@ -53,7 +53,8 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  max-width: calc(100% - 40px);
+  max-width: calc(100% - 80px);
+  margin-right: auto;
   padding: 4px 10px 4px 4px;
   border-radius: 999px;
   font-weight: 600;
@@ -98,7 +99,8 @@
   height: 14px;
 }
 
-.ttv-root .ttv-mode-btn {
+.ttv-root .ttv-mode-btn,
+.ttv-root .ttv-save-btn {
   width: 32px;
   height: 32px;
   flex: 0 0 auto;
@@ -108,12 +110,18 @@
   color: var(--text-muted);
 }
 
-.ttv-root .ttv-mode-btn:hover {
+.ttv-root .ttv-mode-btn:hover,
+.ttv-root .ttv-save-btn:not(:disabled):hover {
   background: var(--background-modifier-hover);
   color: var(--text-normal);
 }
 
-.ttv-root .ttv-mode-btn svg {
+.ttv-root .ttv-save-btn:disabled {
+  opacity: 0.38;
+}
+
+.ttv-root .ttv-mode-btn svg,
+.ttv-root .ttv-save-btn svg {
   width: 17px;
   height: 17px;
 }
@@ -421,6 +429,7 @@ body:not(.is-mobile) .mod-right-split .ttv-dock-wrap {
 .ttv-dock-pill {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   max-width: 100%;
   padding: 5px;
   border-radius: 999px;
@@ -449,6 +458,35 @@ body:not(.is-mobile) .mod-right-split .ttv-dock-wrap {
 }
 
 .ttv-start-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.ttv-root .ttv-dock-save-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-normal);
+  font-weight: 500;
+}
+
+.ttv-root .ttv-dock-save-btn:not(:disabled):hover {
+  background: var(--background-modifier-hover);
+}
+
+.ttv-root .ttv-dock-save-btn:disabled {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.ttv-dock-save-icon {
+  display: inline-flex;
+}
+
+.ttv-dock-save-icon svg {
   width: 16px;
   height: 16px;
 }

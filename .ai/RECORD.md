@@ -33,7 +33,22 @@ Reason: Privacy (only matched snippets leave the device), no index to sync to mo
 Impact: Vector search is deferred until AC-S1-1 or AC-S3-2 misses its threshold.
 Verification: Not applicable (decision).
 
+### 2026-12-19: Save conversation as note (requirements)
+
+Status: Accepted (implemented 2026-12-19, see Recent completed work)
+Context: Discussed with the user; all recommended defaults taken.
+Decision:
+- Trigger: panel button + command `Save conversation as note`; disabled when the transcript is empty; allowed mid-session (saves what exists so far). Transcript is cleared on next session start (`src/main.ts` startSession), so save works until then.
+- Location: `app.fileManager.getNewFileParent(<current note path>)` (Obsidian `Default location for new notes`); Templates/Daily notes plugin folders not used. Saved even if that folder is excluded. Filename `Voice chat YYYY-MM-DD HHmm.md`; on collision append ` 1`, ` 2`. Opens the new note after saving. No undo.
+- Body: setting `Body style`, default `Callout`: user turn `> [!question] Me`, AI turn `> [!quote] <role emoji> <role name>`; alternative `Plain`: `**Me**: …` / `**<role name>**: …`. Full AI text even when AI subtitles are hidden. Ends with `## Sources` list of `[[links]]`. No per-turn timestamps.
+- Frontmatter: setting textarea template; empty = no frontmatter. Variables `{{date}}` (YYYY-MM-DD), `{{time}}` (HH:mm), `{{role}}`, `{{mode}}`, `{{sources}}` (YAML list of quoted `"[[link]]"`). Default: `created: {{date}} {{time}}` / `role: {{role}}` / `mode: {{mode}}` / `tags: [voice-chat]`. Written as-is, no YAML validation; fixed date format. `{{role}}` is substituted as a double-quoted YAML string.
+Reason: Built-in callout types render without plugin CSS; one template setting covers on/off and custom fields.
+Impact: New settings `Body style` and `Frontmatter template`.
+Verification: Not applicable (decision).
+
 ## Recent completed work
+
+- 2026-12-19: Save conversation as note implemented (by Gemini, reviewed by Claude): `src/export.ts` (pure builder + filename), `tests/export.test.ts`, settings `Body style` / `Frontmatter template`, command `Save conversation as note`, top-bar `ttv-save-btn` (disabled while transcript empty). Role after stop comes from `lastSessionRole`. Verified: 83/83 tests, build; isolated Obsidian 1.15.1 on test-vault (2026-12-20, injected transcript via CDP): root / same folder as current note / specified folder (`DailyNotes`) each saved to the right place and opened; same-minute collision gave ` 1`, ` 2`; callout + frontmatter render correctly; Plain + empty template gave no frontmatter; button disabled when transcript empty; settings rows render. Not verified: real 1.11.4, mobile, saving after a real Gemini session. Follow-up 2026-12-20 (by Gemini, reviewed by Claude): settings rows grouped under `Save conversation` (desc points to Default location for new notes); frontmatter placeholder `Empty = no frontmatter`; dock shows a secondary `Save` next to `Start` when inactive and transcript has text; after saving, both buttons disabled (`Saved` / `Conversation saved`, `viewState.transcriptSaved`) until new transcript text or a new session; the command does nothing when already saved. Verified: 83/83 tests, build; isolated Obsidian 1.15.1 (dock hidden while active / empty, Saved state, repeat command makes no second file, new text re-enables, settings group renders). Review fixes 2026-12-20 (by Claude): `savingConversation` flag blocks a second save while `vault.create` is in flight; `transcriptRevision` keeps Save enabled if text arrived during create; empty/whitespace chunks no longer clear `transcriptSaved`; an `openFile` failure no longer reports a save failure; frontmatter `mode` uses `lastSessionMode` after stop (updated on mid-session mode switch). Verified: 83/83 tests, build; isolated Obsidian 1.15.1 via CDP (two concurrent saves → 1 file; text during create → Save stays enabled; whitespace chunk keeps Saved; mode toggled after stop → note keeps session mode).
 
 - 2026-12-18: Settings onboarding for users new to API keys: step-by-step guide, paste field with `Save and test`, secret picker and Model moved under `Advanced`. Verified: tests, build, real Obsidian with stubbed secret storage (fake key saved, Google rejection shown). Not verified: a brand-new Google account following the steps end to end.
 
