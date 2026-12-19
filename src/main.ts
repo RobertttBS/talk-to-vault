@@ -913,6 +913,14 @@ export default class ObsidianVoicePlugin extends Plugin {
     });
 
     this.addCommand({
+      id: "toggle-pause-voice-session",
+      name: "Pause or resume voice session",
+      callback: () => {
+        this.togglePause();
+      },
+    });
+
+    this.addCommand({
       id: "restore-from-backup",
       name: "Restore a note from a backup",
       callback: () => {
@@ -966,7 +974,7 @@ export default class ObsidianVoicePlugin extends Plugin {
   /** Keeps a phone's screen on while a session is running. */
   private async syncWakeLock(): Promise<void> {
     if (!Platform.isMobile || !("wakeLock" in navigator)) return;
-    if (!this.viewState.sessionActive) {
+    if (!this.viewState.sessionActive || this.viewState.sessionPaused) {
       void this.wakeLock?.release().catch(() => {});
       this.wakeLock = null;
       return;
@@ -975,7 +983,11 @@ export default class ObsidianVoicePlugin extends Plugin {
     try {
       const lock = await navigator.wakeLock.request("screen");
       // While the request was pending, the session may have ended or another request may have won.
-      if (!this.viewState.sessionActive || (this.wakeLock && !this.wakeLock.released)) {
+      if (
+        !this.viewState.sessionActive ||
+        this.viewState.sessionPaused ||
+        (this.wakeLock && !this.wakeLock.released)
+      ) {
         void lock.release().catch(() => {});
         return;
       }
@@ -1062,9 +1074,10 @@ export default class ObsidianVoicePlugin extends Plugin {
   private updateStatusBar(): void {
     const active = this.session !== null;
     if (this.ribbonEl) {
-      // Colour the mic while a session runs, so it is clear the microphone is on.
-      this.ribbonEl.toggleClass("is-active", active);
-      this.ribbonEl.toggleClass("ttv-ribbon-active", active);
+      // Colour the mic while a session runs, so it is clear the microphone is on; a pause turns it off.
+      const micOn = active && !this.viewState.sessionPaused;
+      this.ribbonEl.toggleClass("is-active", micOn);
+      this.ribbonEl.toggleClass("ttv-ribbon-active", micOn);
       this.ribbonEl.setAttribute("aria-label", active ? "Stop voice session" : "Start voice session");
     }
     if (!this.statusBarEl) return;
@@ -1146,6 +1159,7 @@ export default class ObsidianVoicePlugin extends Plugin {
     selectRole: (roleId) => void this.selectRoleFromPanel(roleId),
     manageRoles: () => this.openSettings(),
     toggleSession: () => void this.toggleSession(),
+    togglePause: () => this.togglePause(),
   };
 
   private setSessionActive(active: boolean): void {
@@ -1153,9 +1167,18 @@ export default class ObsidianVoicePlugin extends Plugin {
     void this.syncWakeLock();
     if (!active) {
       this.viewState.sessionRole = null;
+      this.viewState.sessionPaused = false;
     }
     for (const view of this.getOpenViews()) {
       view.setSessionActive(active);
+    }
+  }
+
+  private setSessionPaused(paused: boolean): void {
+    this.viewState.sessionPaused = paused;
+    void this.syncWakeLock();
+    for (const view of this.getOpenViews()) {
+      view.setSessionPaused(paused);
     }
   }
 
@@ -1286,6 +1309,20 @@ export default class ObsidianVoicePlugin extends Plugin {
     await this.startSession();
   }
 
+  private togglePause(): void {
+    const session = this.session;
+    if (!session) return;
+    if (session.isPaused()) {
+      session.resume();
+    } else if (session.canPause()) {
+      session.pause();
+    } else {
+      new Notice("Can't pause yet. Wait until the conversation is connected.");
+    }
+    this.setSessionPaused(session.isPaused());
+    this.updateStatusBar();
+  }
+
   getApiKey(): string {
     const id = this.settings.apiKeySecret;
     return (id && this.app.secretStorage.getSecret(id))?.trim() ?? "";
@@ -1319,6 +1356,7 @@ export default class ObsidianVoicePlugin extends Plugin {
     this.viewState.status = "Connecting...";
     this.viewState.mode = this.mode;
     this.viewState.sessionActive = true;
+    this.viewState.sessionPaused = false;
     this.viewState.sessionRole = sessionRole
       ? {
           id: sessionRole.id,

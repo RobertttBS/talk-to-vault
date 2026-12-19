@@ -18,6 +18,7 @@ const WS_OPEN = 1;
 const SILENCE_END_MS = 10_000;
 const SILENCE_REPLY_TIMEOUT_MS = 30_000;
 const BACKGROUND_RECONNECT_MS = 15_000;
+const MAX_PAUSE_MS = 55 * 60_000;
 const SILENCE_SYSTEM_MESSAGE =
   "(System message: the user has been silent for 2 minutes. Only ask the user, in their language, whether they want to end the session.)";
 const SILENCE_SYSTEM_MESSAGE_ROLE =
@@ -147,6 +148,9 @@ export class LiveSession {
   private awaitingHandover = false;
   private reconnectAttempts = 0;
   private stopped = false;
+  private paused = false;
+  private pausedAt: number | null = null;
+  private captureNeeded = false;
   private silenceTimer: number | null = null;
   private silenceEndTimer: number | null = null;
   private awaitingSilenceReply = false;
@@ -165,7 +169,7 @@ export class LiveSession {
   }
 
   private setActivity(kind: ActivityKind, label?: string): void {
-    if (this.stopped) return;
+    if (this.stopped || this.paused) return;
     const text = label ?? (kind === "listening" ? "Listening" : kind === "speaking" ? "Speaking" : "Working...");
     if (this.activity === kind && kind !== "working") return;
     this.activity = kind;
@@ -181,12 +185,12 @@ export class LiveSession {
 
   /** Ends the session if the system took the microphone or speaker away, instead of showing "Listening". */
   async checkAudio(): Promise<void> {
-    if (this.stopped || !this.audio.recover) return;
+    if (this.stopped || this.paused || !this.audio.recover) return;
     if (!(await this.audio.recover())) this.stop("The microphone or speaker stopped working. Tap Start to talk again.");
   }
 
   onBackground(): void {
-    if (this.stopped) return;
+    if (this.stopped || this.paused) return;
     this.audio.cancelRecover?.();
     this.hiddenAt = Date.now();
   }
@@ -194,7 +198,7 @@ export class LiveSession {
   onForeground(): void {
     const hiddenAt = this.hiddenAt;
     this.hiddenAt = null;
-    if (this.stopped) return;
+    if (this.stopped || this.paused) return;
 
     if (this.reconnectDeferred) {
       this.reconnectDeferred = false;
@@ -333,6 +337,90 @@ export class LiveSession {
       });
   }
 
+  canPause(): boolean {
+    return (
+      !this.stopped &&
+      !this.paused &&
+      this.setupDone &&
+      this.resumeHandle !== null &&
+      !this.reconnecting
+    );
+  }
+
+  isPaused(): boolean {
+    return this.paused;
+  }
+
+  pause(): void {
+    if (!this.canPause()) return;
+    this.paused = true;
+    this.pausedAt = Date.now();
+    this.clearSilenceTimers();
+    this.awaitingSilenceReply = false;
+    this.audio.stop();
+    this.ready = false;
+    this.closeSocket("client pause");
+    this.options.dispatcher.onTurnComplete();
+    this.options.onTurnComplete?.();
+    this.activity = null;
+    this.options.onStatus("Paused");
+  }
+
+  resume(): void {
+    if (this.stopped || !this.paused) return;
+    if (this.pausedAt !== null && Date.now() - this.pausedAt > MAX_PAUSE_MS) {
+      this.stop("Paused for too long, so Gemini no longer keeps this conversation. Tap Start to talk again.");
+      return;
+    }
+    this.paused = false;
+    this.pausedAt = null;
+    this.reconnecting = true;
+    this.captureNeeded = true;
+    this.reconnectAttempts = 0;
+    this.audio.preparePlayback();
+    this.options.onStatus("Reconnecting...");
+    this.connect();
+  }
+
+  private closeSocket(reason: string): void {
+    const old = this.ws;
+    this.ws = null;
+    if (!old) return;
+    old.onopen = null;
+    old.onmessage = null;
+    old.onerror = null;
+    old.onclose = null;
+    if (old.readyState === WS_OPEN || old.readyState === WS_CONNECTING) {
+      try {
+        old.close(1000, reason);
+      } catch {
+        // Ignore close errors during handover.
+      }
+    }
+  }
+
+  private async startAudioCapture(): Promise<boolean> {
+    // A reconnect can open a new socket while the microphone starts; that socket's setupComplete
+    // then finishes the setup, so this one must not mark the session ready.
+    const ws = this.ws;
+    try {
+      await this.audio.startCapture((b64) => {
+        this.sendJson({
+          realtimeInput: {
+            audio: {
+              data: b64,
+              mimeType: "audio/pcm;rate=16000",
+            },
+          },
+        });
+      });
+      return !this.stopped && !this.paused && this.ws === ws;
+    } catch (err) {
+      this.stop(describeMicError(err));
+      return false;
+    }
+  }
+
   private reconnect(): void {
     if (this.stopped) return;
     if (this.shouldDeferReconnect()) {
@@ -343,26 +431,12 @@ export class LiveSession {
     this.options.dispatcher.onTurnComplete();
     this.options.onTurnComplete?.();
     this.ready = false;
-    const old = this.ws;
-    this.ws = null;
-    if (old) {
-      old.onopen = null;
-      old.onmessage = null;
-      old.onerror = null;
-      old.onclose = null;
-      if (old.readyState === WS_OPEN || old.readyState === WS_CONNECTING) {
-        try {
-          old.close(1000, "client reconnect");
-        } catch {
-          // Ignore close errors during handover.
-        }
-      }
-    }
+    this.closeSocket("client reconnect");
     this.connect();
   }
 
   private async handleMessage(rawData: unknown): Promise<void> {
-    if (this.stopped) return;
+    if (this.stopped || this.paused) return;
     const raw = await decodeWsPayload(rawData);
     let msg: GeminiServerMessage;
     try {
@@ -380,7 +454,11 @@ export class LiveSession {
     }
 
     if (msg.setupComplete !== undefined && this.setupDone && this.reconnecting) {
-      // Resumed connection: the microphone is still running, so only restore the state.
+      // Resumed connection: the microphone is still running unless returning from a pause.
+      if (this.captureNeeded) {
+        this.captureNeeded = false;
+        if (!(await this.startAudioCapture())) return;
+      }
       this.reconnecting = false;
       this.reconnectAttempts = 0;
       this.ready = true;
@@ -396,24 +474,10 @@ export class LiveSession {
       this.setupDone = true;
       this.ready = true;
       this.flushPending();
-      try {
-        await this.audio.startCapture((b64) => {
-          this.sendJson({
-            realtimeInput: {
-              audio: {
-                data: b64,
-                mimeType: "audio/pcm;rate=16000",
-              },
-            },
-          });
-        });
-        if (this.stopped) return;
-        this.options.onStatus("In session");
-        this.setActivity("listening");
-        this.resetSilenceTimer();
-      } catch (err) {
-        this.stop(describeMicError(err));
-      }
+      if (!(await this.startAudioCapture())) return;
+      this.options.onStatus("In session");
+      this.setActivity("listening");
+      this.resetSilenceTimer();
       return;
     }
 
@@ -600,6 +664,9 @@ export class LiveSession {
   stop(reason = "Session ended", connectionLost = false): void {
     if (this.stopped) return;
     this.stopped = true;
+    this.paused = false;
+    this.pausedAt = null;
+    this.captureNeeded = false;
     this.ready = false;
     this.reconnectDeferred = false;
     this.hiddenAt = null;

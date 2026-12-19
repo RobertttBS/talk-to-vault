@@ -76,6 +76,7 @@ On Google's free tier, Google may use what you say and the notes the assistant r
 1. Press **Start** in the side panel, click the microphone icon in the left ribbon, or run **Talk to Vault: Start or stop voice session** from the command palette.
 2. Talk. The side panel and the status bar show what it is doing right now ("Listening", "Searching notes...", "Thinking...", "Speaking"), and the mic icon is coloured while the microphone is on. The panel also shows the mode, the sources, any edit proposal, and the transcript.
 3. To stop, click the icon again, run the command again, or say goodbye.
+4. To pause and resume the same conversation, press the pause/play button in the side panel or run **Talk to Vault: Pause or resume voice session** (pauses longer than 1 hour cannot be resumed).
 
 Gemini closes each connection after about 10 minutes. The plugin then reconnects and resumes the same conversation, so a pending edit proposal and the undo history are kept. The panel shows "Reconnecting..." for a moment.
 

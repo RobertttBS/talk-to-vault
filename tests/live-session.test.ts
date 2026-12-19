@@ -675,3 +675,67 @@ test("11. silence prompt with no turnComplete ends session after 30 s; with turn
   assert.deepEqual(withReply.lost, [false]);
   assert.match(withReply.ended[0], /silence timeout/);
 });
+
+test("12. pause closes the socket and stops audio; resume reconnects with the handle and restarts capture; queued system text is delivered", async (t) => {
+  let stopCalls = 0;
+  let startCaptureCalls = 0;
+  let preparePlaybackCalls = 0;
+  const audio: SessionAudio = {
+    ...fakeAudio,
+    preparePlayback() {
+      preparePlaybackCalls++;
+    },
+    async startCapture() {
+      startCaptureCalls++;
+    },
+    stop() {
+      stopCalls++;
+    },
+  };
+  const { session, sockets, ended, statuses } = setup(t, { audio });
+
+  await session.start();
+  sockets[0].open();
+  sockets[0].server({ setupComplete: {} });
+  sockets[0].server({ sessionResumptionUpdate: { newHandle: "h1", resumable: true } });
+  await flush();
+  assert.equal(startCaptureCalls, 1);
+  assert.equal(session.canPause(), true);
+
+  session.pause();
+  assert.equal(session.isPaused(), true);
+  assert.equal(sockets[0].closed, true);
+  assert.equal(stopCalls, 1);
+  assert.equal(statuses.at(-1), "Paused");
+  assert.equal(sockets.length, 1);
+
+  session.sendSystemText("x");
+  assert.equal(sockets[0].sent.some((m) => m.realtimeInput?.text === "x"), false);
+
+  session.resume();
+  assert.equal(session.isPaused(), false);
+  assert.equal(preparePlaybackCalls, 2);
+  assert.equal(sockets.length, 2);
+  assert.equal(statuses.at(-1), "Reconnecting...");
+
+  sockets[1].open();
+  assert.deepEqual(sockets[1].sent[0].setup.sessionResumption, { handle: "h1" });
+  assert.equal(sockets[1].sent.length, 1);
+
+  sockets[1].server({ setupComplete: {} });
+  await flush();
+  assert.equal(startCaptureCalls, 2);
+  assert.deepEqual(sockets[1].sent[1], { realtimeInput: { text: "x" } });
+  assert.equal(statuses.at(-1), "In session");
+  assert.deepEqual(ended, []);
+
+  sockets[1].server({ sessionResumptionUpdate: { newHandle: "h2", resumable: true } });
+  await flush();
+  session.pause();
+  assert.equal(session.isPaused(), true);
+  (session as any).pausedAt = Date.now() - 56 * 60_000;
+  session.resume();
+  assert.equal(ended.length, 1);
+  assert.match(ended[0], /Paused for too long/);
+  assert.equal(sockets.length, 2);
+});

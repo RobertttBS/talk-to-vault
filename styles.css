@@ -489,6 +489,7 @@ body:not(.is-mobile) .mod-right-split .ttv-dock-wrap {
   min-width: 0;
 }
 
+.ttv-root .ttv-pause-btn,
 .ttv-root .ttv-stop-btn {
   width: 34px;
   height: 34px;
@@ -500,10 +501,17 @@ body:not(.is-mobile) .mod-right-split .ttv-dock-wrap {
   color: var(--text-on-accent);
 }
 
+.ttv-root .ttv-pause-btn {
+  background: var(--interactive-normal);
+  color: var(--text-normal);
+}
+
+.ttv-root .ttv-pause-btn:hover,
 .ttv-root .ttv-stop-btn:hover {
   filter: brightness(1.08);
 }
 
+.ttv-root .ttv-pause-btn svg,
 .ttv-root .ttv-stop-btn svg {
   width: 13px;
   height: 13px;

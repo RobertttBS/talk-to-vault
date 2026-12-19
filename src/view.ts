@@ -20,6 +20,7 @@ export interface VoiceViewActions {
   selectRole(roleId: string): void;
   manageRoles(): void;
   toggleSession(): void;
+  togglePause(): void;
 }
 
 /** Shows what changes between two versions of a note: added, removed, and folded unchanged lines. */
@@ -64,6 +65,7 @@ export interface VoiceViewState {
   customRoles: Role[];
   selectedRoleId: string;
   sessionActive: boolean;
+  sessionPaused: boolean;
   sessionRole: { id: string; name: string; emoji: string } | null;
   hideAiSubtitles: boolean;
   aiTurnRevealed: boolean;
@@ -84,6 +86,7 @@ export function createInitialViewState(
     customRoles,
     selectedRoleId,
     sessionActive: false,
+    sessionPaused: false,
     sessionRole: null,
     hideAiSubtitles: false,
     aiTurnRevealed: false,
@@ -116,6 +119,7 @@ export class VoiceView extends ItemView {
   private startBtnEl: HTMLButtonElement | null = null;
   private activeRowEl: HTMLElement | null = null;
   private dockStatusEl: HTMLElement | null = null;
+  private pauseBtnEl: HTMLButtonElement | null = null;
   private lastStartClickAt = 0;
 
   constructor(leaf: WorkspaceLeaf, state: VoiceViewState, actions: VoiceViewActions) {
@@ -156,6 +160,7 @@ export class VoiceView extends ItemView {
     this.startBtnEl = null;
     this.activeRowEl = null;
     this.dockStatusEl = null;
+    this.pauseBtnEl = null;
   }
 
   renderAll(): void {
@@ -226,6 +231,18 @@ export class VoiceView extends ItemView {
     const statusWrap = this.activeRowEl.createDiv({ cls: "ttv-dock-status-wrap" });
     statusWrap.createSpan({ cls: "ttv-dot", attr: { "aria-hidden": "true" } });
     this.dockStatusEl = statusWrap.createSpan({ cls: "ttv-dock-status" });
+    this.pauseBtnEl = this.activeRowEl.createEl("button", {
+      cls: "ttv-pause-btn",
+      attr: {
+        type: "button",
+        "aria-label": "Pause voice session",
+        title: "Pause voice session",
+      },
+    });
+    setIcon(this.pauseBtnEl, "pause");
+    this.pauseBtnEl.addEventListener("click", () => {
+      this.actions.togglePause();
+    });
     const stopBtn = this.activeRowEl.createEl("button", {
       cls: "ttv-stop-btn",
       attr: {
@@ -355,6 +372,17 @@ export class VoiceView extends ItemView {
       this.dockStatusEl.setText(this.state.status);
       this.dockStatusEl.setAttribute("title", this.state.status);
     }
+    if (this.pauseBtnEl) {
+      const paused = this.state.sessionPaused;
+      if (this.pauseBtnEl.dataset.paused !== String(paused)) {
+        this.pauseBtnEl.dataset.paused = String(paused);
+        const label = paused ? "Resume voice session" : "Pause voice session";
+        this.pauseBtnEl.empty();
+        setIcon(this.pauseBtnEl, paused ? "play" : "pause");
+        this.pauseBtnEl.setAttribute("aria-label", label);
+        this.pauseBtnEl.setAttribute("title", label);
+      }
+    }
     this.scrollTranscript(wasAtBottom);
   }
 
@@ -381,11 +409,17 @@ export class VoiceView extends ItemView {
     this.state.sessionActive = active;
     if (!active) {
       this.state.sessionRole = null;
+      this.state.sessionPaused = false;
     }
     this.renderRolePill();
     if (this.state.transcripts.length === 0) {
       this.renderTranscripts();
     }
+    this.updateDock();
+  }
+
+  setSessionPaused(paused: boolean): void {
+    this.state.sessionPaused = paused;
     this.updateDock();
   }
 
@@ -647,6 +681,7 @@ export class VoiceView extends ItemView {
     this.state.status = "Connecting...";
     this.state.mode = mode;
     this.state.sessionActive = true;
+    this.state.sessionPaused = false;
     this.state.hideAiSubtitles = hideAiSubtitles;
     this.state.aiTurnRevealed = false;
     this.state.transcripts = [];
