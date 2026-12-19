@@ -1,6 +1,6 @@
 # Talk to Vault
 
-Talk to your notes in a live voice conversation. Ask questions about your vault, open notes by name, and edit the current note. Every edit is shown or summarized first, and nothing is written until you say "confirm".
+Talk to your notes in a live voice conversation. Ask questions about your vault, open notes by name, edit the current note, and create or rename notes. Every change is shown or summarized first, and nothing is written until you say "confirm".
 
 Powered by the Gemini Live API. It requires a Google account and your own Gemini API key, which has a free tier. The plugin itself has no backend and no account of its own.
 
@@ -18,6 +18,8 @@ Powered by the Gemini Live API. It requires a Google account and your own Gemini
   - **Mode A (at screen):** sources and edit proposals are shown in the side panel.
   - **Mode B (away from screen):** it only says note names, and it reads a short summary of an edit instead of the full text.
   - Say "I'm leaving the screen" to switch to mode B, and "I'm back" to switch to mode A, or press the mode icon at the top right of the side panel.
+- **Creates and renames notes.** "Make a note called Trip ideas" or "Rename this note to Weekly Sync 2.4" creates a proposal, handled like an edit: nothing changes until you say "confirm". A rename keeps the note in its folder. Before it writes an `[[internal link]]`, it checks that the note exists.
+- **Saves the conversation as a note.** Press the save button at the top right of the side panel, or run **Talk to Vault: Save conversation as note**. It works during a session and after it ends, until the next session starts.
 - **Keeps private folders private.** Notes in excluded folders are never searched, read, edited, or sent.
 - **Handles mixed languages.** It answers in the language you speak, including Chinese mixed with English. Note names and terms are kept as written.
 
@@ -27,12 +29,12 @@ Use the **Role** menu at the top of the side panel to choose who you are talking
 
 - **Vault assistant** (default): answers strictly from your vault in the language you speak.
 - **English Coach** (built-in read-only template): conversational English coach that speaks English, corrects key mistakes, hides AI subtitles by default (with a per-row **Show** button), and uses a 2-second pause timeout.
-- **Custom roles**: add, copy from templates, edit, or delete roles under **Settings → Talk to Vault → Roles**. Each role configures **Name**, **Rules**, **Show subtitles**, and **Pause seconds** (leave empty for Gemini's default). Edit safety (requiring `"confirm"` / 「確認」) and excluded folders apply to all roles.
+- **Custom roles**: add, copy from templates, edit, or delete roles under **Settings → Talk to Vault → Roles**. Each role configures **Name**, **Icon**, **Rules**, **Show subtitles**, and **Pause seconds** (leave empty for Gemini's default). Edit safety (requiring `"confirm"` / 「確認」) and excluded folders apply to all roles.
 
 ## Edit safety
 
-- An edit is a proposal first. In mode A the side panel shows it as a diff: added lines in green, removed lines in red and struck through, and unchanged parts folded. The whole new note is one click away.
-- You can also press **Confirm and save** or **Cancel** under the proposal instead of speaking. Cancel withdraws the proposal, so a later "confirm" cannot apply it.
+- An edit, a new note, or a rename is a proposal first. In mode A the side panel shows it as a diff: added lines in green, removed lines in red and struck through, and unchanged parts folded. The whole new note is one click away.
+- You can also press **Confirm and save** (or **Confirm and create**, **Confirm and rename**) or **Cancel** under the proposal instead of speaking. Cancel withdraws the proposal, so a later "confirm" cannot apply it.
 - Each proposal counts the lines it removes. The assistant says the number in both modes, and an edit that deletes a large part of the note is flagged with a warning before you confirm.
 - The note is written only after you say "confirm" (確認 or 确认 also work) on its own. A sentence that only contains the word, such as "don't confirm" or 「我想確認一下」, does not count, and neither does saying it before the proposal exists.
 - Each proposal can be applied once.
@@ -67,13 +69,15 @@ On Google's free tier, Google may use what you say and the notes the assistant r
 | **Gemini API key** | Paste your key. Obsidian keeps it in its secret storage. |
 | **Advanced → Use an existing secret** | Pick a secret that already holds your key. |
 | **Advanced → Model** | The Gemini Live model. Default: `gemini-live-1`. |
-| **Excluded folders** | One folder path per line, not case-sensitive. Notes in these folders are never searched, read, or edited. Changes apply right away, also during a voice session. |
+| **Excluded folders** | One folder path per line, not case-sensitive. Type in **Add folder…** to pick a folder from your vault. Notes in these folders are never searched, read, or edited. Changes apply right away, also during a voice session. |
+| **Save conversation → Body style** | **Callout** or **Plain**. The note is named `Voice chat YYYY-MM-DD HHmm` and goes to the folder set in **Files and links → Default location for new notes**. |
+| **Save conversation → Frontmatter template** | Leave empty for no frontmatter. Variables: `{{date}}`, `{{time}}`, `{{role}}`, `{{mode}}`, `{{sources}}`. |
 
 ## Usage
 
 1. Press **Start** in the side panel, click the microphone icon in the left ribbon, or run **Talk to Vault: Start or stop voice session** from the command palette.
 2. Talk. The side panel and the status bar show what it is doing right now ("Listening", "Searching notes...", "Thinking...", "Speaking"), and the mic icon is coloured while the microphone is on. The panel also shows the mode, the sources, any edit proposal, and the transcript.
-3. To stop, click the icon again, run the command again, or say goodbye.
+3. To stop, press the stop button, click the icon again, run the command again, or say goodbye.
 4. To pause and resume the same conversation, press the pause/play button in the side panel or run **Talk to Vault: Pause or resume voice session** (pauses longer than 1 hour cannot be resumed).
 
 Gemini closes each connection after about 10 minutes. The plugin then reconnects and resumes the same conversation, so a pending edit proposal and the undo history are kept. The panel shows "Reconnecting..." for a moment.
