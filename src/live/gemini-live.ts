@@ -20,9 +20,9 @@ const SILENCE_REPLY_TIMEOUT_MS = 30_000;
 const BACKGROUND_RECONNECT_MS = 15_000;
 const MAX_PAUSE_MS = 55 * 60_000;
 const SILENCE_SYSTEM_MESSAGE =
-  "(System message: the user has been silent for 2 minutes. Only ask the user, in their language, whether they want to end the session.)";
+  "(System message: the user has been silent for 2 minutes. Only ask the user, in their language, whether they want to end the session, and tell them to say \"end session\" (Chinese speakers: 「結束對話」) to end it or anything else to continue. Do not call end_conversation.)";
 const SILENCE_SYSTEM_MESSAGE_ROLE =
-  "(System message: the user has been silent for 2 minutes. Only ask the user, in the language you are currently speaking, whether they want to end the session.)";
+  "(System message: the user has been silent for 2 minutes. Only ask the user, in the language you are currently speaking, whether they want to end the session, and tell them to say \"end session\" (Chinese speakers: 「結束對話」) to end it or anything else to continue. Do not call end_conversation.)";
 
 /** The parts of VoiceAudio that LiveSession uses; tests pass a fake. */
 export interface SessionAudio {
@@ -159,6 +159,10 @@ export class LiveSession {
   private toolQueue: Promise<void> = Promise.resolve();
 
   private activity: ActivityKind | null = null;
+  /** For the end-of-session log line. */
+  private lastSpeechAt: number | null = null;
+  private lastTool: string | null = null;
+  private lastClose: string | null = null;
 
   constructor(options: LiveSessionOptions) {
     this.options = options;
@@ -293,6 +297,7 @@ export class LiveSession {
       if (this.stopped || ws !== this.ws) return;
       // During a goAway handover the old connection may close before the tool queue drains.
       if (this.awaitingHandover) return;
+      this.lastClose = `${ev.code}${ev.reason ? ` ${ev.reason}` : ""}`;
       const summary = describeClose(ev.code, ev.reason ?? "", this.options.model);
       // A resumed connection that closes before setupComplete counts as a failed attempt.
       this.reconnecting = false;
@@ -507,6 +512,7 @@ export class LiveSession {
       const inputText = sc.inputTranscription?.text;
       if (typeof inputText === "string" && inputText.length > 0) {
         if (inputText.trim().length > 0) {
+          this.lastSpeechAt = Date.now();
           this.resetSilenceTimer();
         }
         this.options.dispatcher.onInputTranscription(inputText);
@@ -576,6 +582,7 @@ export class LiveSession {
       }
 
       this.setActivity("working", toolActivityLabel(fc.name));
+      this.lastTool = fc.name;
       const result = await this.options.dispatcher.call(fc.name, fc.args ?? {});
       if (this.stopped) return;
 
@@ -603,6 +610,13 @@ export class LiveSession {
   /** Tells the model about something the user did outside the conversation, such as a button press. */
   sendSystemText(text: string): void {
     this.sendJson({ realtimeInput: { text } });
+  }
+
+  /** A button press in the panel shows the user is there, like speech does. */
+  noteUserActivity(): void {
+    // While paused or reconnecting no silence timer runs; it restarts once the session is ready.
+    if (this.stopped || this.paused || !this.ready) return;
+    this.resetSilenceTimer();
   }
 
   private resetSilenceTimer(): void {
@@ -661,6 +675,15 @@ export class LiveSession {
     this.ws.send(JSON.stringify(payload));
   }
 
+  /** Says why the session ended, without anything the user said or any note name. */
+  private logEnd(reason: string, connectionLost: boolean): void {
+    const sinceSpeech =
+      this.lastSpeechAt === null ? "never" : `${Math.round((Date.now() - this.lastSpeechAt) / 1000)} s ago`;
+    console.warn(
+      `[talk-to-vault] Session ended: ${reason} (connection lost: ${connectionLost}, last close: ${this.lastClose ?? "none"}, last tool: ${this.lastTool ?? "none"}, last speech: ${sinceSpeech})`,
+    );
+  }
+
   stop(reason = "Session ended", connectionLost = false): void {
     if (this.stopped) return;
     this.stopped = true;
@@ -672,7 +695,9 @@ export class LiveSession {
     this.hiddenAt = null;
     this.pending = [];
     this.clearSilenceTimers();
+    this.options.dispatcher.dispose();
     this.audio.stop();
+    this.logEnd(reason, connectionLost);
 
     if (this.ws) {
       const ws = this.ws;

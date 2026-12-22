@@ -19,6 +19,7 @@ import {
   resolveNote,
 } from "../tools/vault.ts";
 import type { ExcludedFoldersSource, VaultIO } from "../tools/vault.ts";
+import { END_NEEDS_USER, isEndUtterance } from "./end.ts";
 import type { VoiceMode } from "./prompt.ts";
 
 export type EditProposalPreview =
@@ -33,7 +34,10 @@ export interface Host {
   getMode(): VoiceMode;
   showSources(paths: string[]): void;
   showProposal(proposal: EditProposalPreview | null): void;
+  /** Ends the session because the user said so. Never called on the model's word alone. */
   endConversation(): void;
+  /** Shows or hides the "End session?" prompt in the panel. */
+  showEndPrompt(visible: boolean): void;
 }
 
 /** What the model should do differently in each mode. Also sent when the user switches mode in the panel. */
@@ -259,7 +263,7 @@ export const TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
   },
   {
     name: "end_conversation",
-    description: "End the current voice session.",
+    description: "Ask the user whether to end the voice session. Does not end it: only the user can, by saying \"end session\" (or 結束對話) or pressing a button. Call it only when the user asks to end the conversation, never because a task is finished.",
     parameters: {
       type: "OBJECT",
       properties: {},
@@ -293,7 +297,10 @@ export class ToolDispatcher {
   private readonly editSession: EditSession;
   private transcriptBuffer = "";
   private lastTranscriptAt = 0;
-  /** Quiet window after the last input transcription chunk before voice apply_edit checks confirmation. */
+  private endTimer: number | null = null;
+  private endPromptOpen = false;
+  private spokeSinceEndPrompt = false;
+  /** Quiet window after the last input transcription chunk before a spoken "confirm" or "end session" is used. */
   confirmSettleMs = 700;
   /** Language of the user's latest speech; sent with every tool result so Chinese notes don't switch the reply language. */
   replyLanguage: "English" | "Chinese" | null = null;
@@ -319,9 +326,46 @@ export class ToolDispatcher {
     this.lastTranscriptAt = Date.now();
     this.transcriptBuffer += chunk;
     this.editSession.onUserTranscript(this.transcriptBuffer);
+    if (chunk.trim()) {
+      if (this.endPromptOpen) this.spokeSinceEndPrompt = true;
+      this.scheduleSpokenEnd();
+    }
     // ponytail: any CJK character means Chinese (mixed speech included); otherwise Latin letters mean English.
     if (/[\u3400-\u9fff]/.test(this.transcriptBuffer)) this.replyLanguage = "Chinese";
     else if (/[a-z]/i.test(this.transcriptBuffer)) this.replyLanguage = "English";
+  }
+
+  /** Ends the session once the user's whole utterance is an end request and nothing follows it. */
+  private scheduleSpokenEnd(): void {
+    this.cancelSpokenEnd();
+    if (!isEndUtterance(this.transcriptBuffer)) return;
+    this.endTimer = window.setTimeout(() => {
+      this.endTimer = null;
+      this.host.endConversation();
+    }, this.confirmSettleMs);
+  }
+
+  private cancelSpokenEnd(): void {
+    if (this.endTimer !== null) {
+      window.clearTimeout(this.endTimer);
+      this.endTimer = null;
+    }
+  }
+
+  /** The session is over, so an end request still settling must not fire. */
+  dispose(): void {
+    this.cancelSpokenEnd();
+  }
+
+  private setEndPrompt(visible: boolean): void {
+    this.endPromptOpen = visible;
+    this.spokeSinceEndPrompt = false;
+    this.host.showEndPrompt(visible);
+  }
+
+  /** "Keep talking" button in the panel. */
+  dismissEndPrompt(): void {
+    this.setEndPrompt(false);
   }
 
   private async waitForConfirmSettle(): Promise<void> {
@@ -390,6 +434,8 @@ export class ToolDispatcher {
 
   onTurnComplete(): void {
     this.transcriptBuffer = "";
+    // The user went on talking about something else, so the prompt no longer applies.
+    if (this.endPromptOpen && this.spokeSinceEndPrompt) this.setEndPrompt(false);
   }
 
   async call(name: string, args: Record<string, unknown> = {}): Promise<object> {
@@ -508,8 +554,9 @@ export class ToolDispatcher {
         }
 
         case "end_conversation":
-          this.host.endConversation();
-          return { ok: true };
+          // A spoken end request ends the session by itself, before or after this call.
+          this.setEndPrompt(true);
+          return END_NEEDS_USER;
 
         default:
           return { error: "unknown_tool" };

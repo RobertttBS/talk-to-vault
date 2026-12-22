@@ -50,6 +50,7 @@ function createFakeHost(initialMode: VoiceMode = "A"): FakeHostState {
       endConversation: () => {
         state.endedCount++;
       },
+      showEndPrompt: () => {},
     },
   };
   return state;
