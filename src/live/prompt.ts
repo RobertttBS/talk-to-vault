@@ -35,7 +35,7 @@ const MODE_SWITCH_RULE =
   "Mode switching: when the user says they are leaving the screen (for example \"I'm stepping away\", \"I'm leaving the screen\", 「我離開螢幕了」), call set_mode({mode: \"B\"}). When they say they are back (for example \"I'm back\", 「我回來了」), call set_mode({mode: \"A\"}).";
 
 const ENDING_RULE =
-  "Ending: when the user wants to end the conversation (for example answering the system's question, or saying goodbye), call end_conversation.";
+  "Ending: only the user can end the session, by saying \"end session\" (Chinese speakers: 「結束對話」) or pressing a button. When the user wants to end the conversation, call end_conversation, which only shows a prompt, then follow its instruction. Never call it because a task is finished: after a note is saved, created, or renamed, carry on the conversation. \"confirm\" / 「確認」 only applies to note changes and never means ending the session.";
 
 const ROLE_EDITING_NO_REPEAT_RULE =
   "   - Never ask the user to repeat, read aloud, practice, or drill the confirmation word \"confirm\"/「確認」; while an edit proposal is pending, do not ask the user to repeat or read aloud anything until the proposal is applied or cancelled.";

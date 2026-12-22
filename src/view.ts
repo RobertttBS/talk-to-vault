@@ -20,6 +20,10 @@ export interface VoiceViewActions {
   selectRole(roleId: string): void;
   manageRoles(): void;
   toggleSession(): void;
+  /** The user accepted the "End session?" prompt. */
+  endSession(): void;
+  /** The user declined it. */
+  keepTalking(): void;
   togglePause(): void;
   saveConversation(): void;
 }
@@ -75,6 +79,8 @@ export interface VoiceViewState {
   openTurnSpeaker: "user" | "ai" | null;
   sources: string[];
   proposal: EditProposalPreview | null;
+  /** The assistant asked to end the session; only the user can accept. */
+  endPrompt: boolean;
 }
 
 export function createInitialViewState(
@@ -97,6 +103,7 @@ export function createInitialViewState(
     openTurnSpeaker: null,
     sources: [],
     proposal: null,
+    endPrompt: false,
   };
 }
 
@@ -118,6 +125,8 @@ export class VoiceView extends ItemView {
 
   private proposalSectionEl: HTMLElement | null = null;
   private proposalEl: HTMLElement | null = null;
+
+  private endPromptEl: HTMLElement | null = null;
 
   private dockNoteEl: HTMLElement | null = null;
   private startBtnEl: HTMLButtonElement | null = null;
@@ -164,6 +173,7 @@ export class VoiceView extends ItemView {
     this.sourcesListEl = null;
     this.proposalSectionEl = null;
     this.proposalEl = null;
+    this.endPromptEl = null;
     this.dockNoteEl = null;
     this.startBtnEl = null;
     this.dockSaveBtnEl = null;
@@ -230,7 +240,23 @@ export class VoiceView extends ItemView {
     this.proposalEl = this.proposalSectionEl.createDiv({ cls: "ttv-proposal-inner" });
     this.renderProposal();
 
-    // 4. Dock
+    // 4. "End session?" prompt
+    this.endPromptEl = root.createDiv({ cls: "ttv-proposal-card ttv-end-prompt" });
+    this.endPromptEl.createDiv({ text: "End session?", cls: "ttv-proposal-name" });
+    this.endPromptEl.createDiv({
+      text: "Say \"end session\" or 「結束對話」, or press a button.",
+      cls: "ttv-proposal-summary",
+    });
+    const endActions = this.endPromptEl.createDiv({ cls: "ttv-proposal-actions" });
+    endActions
+      .createEl("button", { text: "Keep talking", cls: "ttv-btn-cancel", attr: { type: "button" } })
+      .addEventListener("click", () => this.actions.keepTalking());
+    endActions
+      .createEl("button", { text: "End session", cls: "ttv-btn-confirm", attr: { type: "button" } })
+      .addEventListener("click", () => this.actions.endSession());
+    this.endPromptEl.hidden = !this.state.endPrompt;
+
+    // 5. Dock
     const dockWrap = root.createDiv({ cls: "ttv-dock-wrap" });
     this.dockNoteEl = dockWrap.createDiv({ cls: "ttv-dock-note" });
     const dockPill = dockWrap.createDiv({ cls: "ttv-dock-pill" });
@@ -752,6 +778,13 @@ export class VoiceView extends ItemView {
     this.scrollTranscript(wasAtBottom);
   }
 
+  setEndPrompt(visible: boolean): void {
+    const wasAtBottom = this.isTranscriptAtBottom();
+    this.state.endPrompt = visible;
+    if (this.endPromptEl) this.endPromptEl.hidden = !visible;
+    this.scrollTranscript(wasAtBottom);
+  }
+
   resetForNewSession(mode: VoiceMode, hideAiSubtitles = false): void {
     this.state.status = "Connecting...";
     this.state.mode = mode;
@@ -764,6 +797,7 @@ export class VoiceView extends ItemView {
     this.state.openTurnSpeaker = null;
     this.state.sources = [];
     this.state.proposal = null;
+    this.state.endPrompt = false;
     this.renderAll();
   }
 }

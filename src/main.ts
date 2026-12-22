@@ -1271,6 +1271,13 @@ export default class ObsidianVoicePlugin extends Plugin {
     }
   }
 
+  private showEndPrompt(visible: boolean): void {
+    this.viewState.endPrompt = visible;
+    for (const view of this.getOpenViews()) {
+      view.setEndPrompt(visible);
+    }
+  }
+
   private showProposal(proposal: EditProposalPreview | null): void {
     this.viewState.proposal = proposal;
     for (const view of this.getOpenViews()) {
@@ -1285,12 +1292,18 @@ export default class ObsidianVoicePlugin extends Plugin {
     selectRole: (roleId) => void this.selectRoleFromPanel(roleId),
     manageRoles: () => this.openSettings(),
     toggleSession: () => void this.toggleSession(),
+    endSession: () => this.stopSession("Session ended", false),
+    keepTalking: () => {
+      this.session?.noteUserActivity();
+      this.dispatcher?.dismissEndPrompt();
+    },
     togglePause: () => this.togglePause(),
     saveConversation: () => void this.saveConversation(),
   };
 
   private setSessionActive(active: boolean): void {
     this.viewState.sessionActive = active;
+    if (!active) this.showEndPrompt(false);
     void this.syncWakeLock();
     if (!active) {
       this.viewState.sessionRole = null;
@@ -1336,6 +1349,7 @@ export default class ObsidianVoicePlugin extends Plugin {
       this.showProposal(null);
       return;
     }
+    session.noteUserActivity();
     const result = (await dispatcher.confirmFromPanel(proposalId)) as {
       ok?: boolean;
       error?: string;
@@ -1365,6 +1379,7 @@ export default class ObsidianVoicePlugin extends Plugin {
   }
 
   private cancelEditFromPanel(proposalId: string): void {
+    this.session?.noteUserActivity();
     const cancelled = this.dispatcher?.cancelFromPanel(proposalId) ?? false;
     if (!cancelled) {
       this.showProposal(null);
@@ -1504,7 +1519,9 @@ export default class ObsidianVoicePlugin extends Plugin {
     this.viewState.openTurnSpeaker = null;
     this.viewState.sources = [];
     this.viewState.proposal = null;
+    this.viewState.endPrompt = false;
 
+    let sessionRef: LiveSession | null = null;
     const host: Host = {
       openNote: async (notePath: string) => {
         const file = this.app.vault.getAbstractFileByPath(normalizePath(notePath));
@@ -1523,8 +1540,10 @@ export default class ObsidianVoicePlugin extends Plugin {
       showSources: (paths: string[]) => this.showSources(paths),
       showProposal: (proposal: EditProposalPreview | null) => this.showProposal(proposal),
       endConversation: () => {
-        this.stopSession("Session ended", false);
+        if (this.session !== sessionRef) return;
+        this.stopSession("Session ended by your voice", false);
       },
+      showEndPrompt: (visible: boolean) => this.showEndPrompt(visible),
     };
 
     const dispatcher = new ToolDispatcher(
@@ -1536,7 +1555,6 @@ export default class ObsidianVoicePlugin extends Plugin {
     );
 
     this.dispatcher = dispatcher;
-    let sessionRef: LiveSession | null = null;
     const session = new LiveSession({
       apiKey,
       model: this.settings.model,

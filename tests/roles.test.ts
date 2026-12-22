@@ -63,6 +63,7 @@ const host: Host = {
   showSources() {},
   showProposal() {},
   endConversation() {},
+  showEndPrompt() {},
 };
 
 const flush = () => new Promise((r) => setTimeout(r, 20));
