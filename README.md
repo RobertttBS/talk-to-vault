@@ -34,10 +34,10 @@ Use the **Role** menu at the top of the side panel to choose who you are talking
 
 ## Quick thoughts
 
-For ideas you have while walking. Run **Talk to Vault: Add a quick thought to daily note**, or click the calendar icon in the ribbon, and speak. You don't say "confirm".
+For ideas you have while walking. Run **Talk to Vault: Add a quick thought to daily note**, press **Quick thought** in the side panel, or click the calendar icon in the ribbon, and speak. You don't say "confirm".
 
 - Each thought becomes one new line at the end of today's daily note, such as `- 14:05 Call Amy about the trip`. You can say several, one after another.
-- **To finish:** tap the notice on the screen, run the command again, or stay silent for a minute. On a phone, switching to another app also finishes it. Words that Gemini has not saved by then are added as they were heard.
+- **To finish:** tap the notice on the screen, press the same button again, or stay silent for a minute. On a phone, switching to another app also finishes it. Words that Gemini has not saved by then are added as they were heard.
 - **To undo:** say "undo", press **Undo** in the notice, or run **Talk to Vault: Undo last quick thought**. Only that line is removed. If you changed the line, it is left alone. After Obsidian restarts, use **Restore a note from a backup** instead.
 - **Which note:** the folder, date format, and template from Obsidian's **Daily notes** settings, or from the Periodic Notes plugin if it handles your daily notes. If today's note does not exist yet, it is created.
 - **What it can't do:** in this mode the assistant can only add a line to that note and take back a line it added. It cannot read, change, or create other notes. If your daily notes are in an excluded folder, quick thoughts are refused.

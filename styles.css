@@ -431,8 +431,10 @@ body:not(.is-mobile) .mod-right-split .ttv-dock-wrap {
   align-items: center;
   gap: 4px;
   max-width: 100%;
+  flex-wrap: wrap;
+  justify-content: center;
   padding: 5px;
-  border-radius: 999px;
+  border-radius: 24px;
   background: var(--background-primary);
   border: 1px solid var(--background-modifier-border);
   box-shadow: 0 3px 16px var(--background-modifier-box-shadow);

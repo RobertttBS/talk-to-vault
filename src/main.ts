@@ -1337,6 +1337,7 @@ export default class ObsidianVoicePlugin extends Plugin {
     toggleMode: () => this.toggleModeFromPanel(),
     selectRole: (roleId) => void this.selectRoleFromPanel(roleId),
     manageRoles: () => this.openSettings(),
+    toggleQuickThought: () => void this.toggleQuickThought(),
     toggleSession: () => void this.toggleSession(),
     togglePause: () => this.togglePause(),
     saveConversation: () => void this.saveConversation(),
@@ -1606,7 +1607,7 @@ export default class ObsidianVoicePlugin extends Plugin {
       onEnded: (problem) => {
         this.capture = null;
         status.hide();
-        this.updateCaptureRibbon();
+        this.updateCaptureButtons();
         void this.syncWakeLock();
         if (problem) new Notice(problem);
         else if (!shown) new Notice("Nothing was saved: no words were heard.");
@@ -1614,16 +1615,20 @@ export default class ObsidianVoicePlugin extends Plugin {
     });
 
     this.capture = capture;
-    this.updateCaptureRibbon();
+    this.updateCaptureButtons();
     void this.syncWakeLock();
     await capture.start();
   }
 
-  private updateCaptureRibbon(): void {
+  private updateCaptureButtons(): void {
     const active = this.capture !== null;
     this.captureRibbonEl?.toggleClass("is-active", active);
     this.captureRibbonEl?.toggleClass("ttv-ribbon-active", active);
     this.captureRibbonEl?.setAttribute("aria-label", active ? "Finish quick thought" : QUICK_THOUGHT_LABEL);
+    this.viewState.captureActive = active;
+    for (const view of this.getOpenViews()) {
+      view.setCaptureActive(active);
+    }
   }
 
   private showAddedThought(entry: DailyEntry): void {

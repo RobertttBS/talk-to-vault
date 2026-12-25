@@ -19,6 +19,7 @@ export interface VoiceViewActions {
   toggleMode(): void;
   selectRole(roleId: string): void;
   manageRoles(): void;
+  toggleQuickThought(): void;
   toggleSession(): void;
   togglePause(): void;
   saveConversation(): void;
@@ -67,6 +68,8 @@ export interface VoiceViewState {
   selectedRoleId: string;
   sessionActive: boolean;
   sessionPaused: boolean;
+  /** A quick thought is being recorded (see live/capture.ts). */
+  captureActive: boolean;
   sessionRole: { id: string; name: string; emoji: string } | null;
   hideAiSubtitles: boolean;
   aiTurnRevealed: boolean;
@@ -89,6 +92,7 @@ export function createInitialViewState(
     selectedRoleId,
     sessionActive: false,
     sessionPaused: false,
+    captureActive: false,
     sessionRole: null,
     hideAiSubtitles: false,
     aiTurnRevealed: false,
@@ -121,6 +125,7 @@ export class VoiceView extends ItemView {
 
   private dockNoteEl: HTMLElement | null = null;
   private startBtnEl: HTMLButtonElement | null = null;
+  private quickBtnEl: HTMLButtonElement | null = null;
   private dockSaveBtnEl: HTMLButtonElement | null = null;
   private dockSaveIconEl: HTMLElement | null = null;
   private dockSaveTextEl: HTMLElement | null = null;
@@ -166,6 +171,7 @@ export class VoiceView extends ItemView {
     this.proposalEl = null;
     this.dockNoteEl = null;
     this.startBtnEl = null;
+    this.quickBtnEl = null;
     this.dockSaveBtnEl = null;
     this.dockSaveIconEl = null;
     this.dockSaveTextEl = null;
@@ -249,6 +255,12 @@ export class VoiceView extends ItemView {
       this.lastStartClickAt = Date.now();
       this.actions.toggleSession();
     });
+
+    this.quickBtnEl = dockPill.createEl("button", {
+      cls: "ttv-dock-save-btn",
+      attr: { type: "button" },
+    });
+    this.quickBtnEl.addEventListener("click", () => this.actions.toggleQuickThought());
 
     this.dockSaveBtnEl = dockPill.createEl("button", {
       cls: "ttv-dock-save-btn",
@@ -421,6 +433,27 @@ export class VoiceView extends ItemView {
     }
   }
 
+  private updateQuickButton(): void {
+    const btn = this.quickBtnEl;
+    if (!btn) return;
+    btn.hidden = this.state.sessionActive;
+    const recording = this.state.captureActive;
+    if (btn.dataset.recording === String(recording)) return;
+    btn.dataset.recording = String(recording);
+    const label = recording ? "Finish quick thought" : "Add a quick thought to daily note";
+    btn.setAttribute("aria-label", label);
+    btn.setAttribute("title", label);
+    btn.empty();
+    const icon = btn.createSpan({ cls: "ttv-dock-save-icon", attr: { "aria-hidden": "true" } });
+    setIcon(icon, recording ? "check" : "calendar-plus");
+    btn.createSpan({ text: recording ? "Done" : "Quick thought" });
+  }
+
+  setCaptureActive(active: boolean): void {
+    this.state.captureActive = active;
+    this.updateDock();
+  }
+
   refreshSaveState(): void {
     this.updateSaveButton();
     this.updateDock();
@@ -436,8 +469,9 @@ export class VoiceView extends ItemView {
       this.dockNoteEl.setText(showNote ? trimmed : "");
     }
     if (this.startBtnEl) {
-      this.startBtnEl.hidden = active;
+      this.startBtnEl.hidden = active || this.state.captureActive;
     }
+    this.updateQuickButton();
     this.updateDockSaveButton();
     if (this.activeRowEl) {
       this.activeRowEl.hidden = !active;
