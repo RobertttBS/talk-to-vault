@@ -444,7 +444,8 @@ body:not(.is-mobile) .mod-right-split .ttv-dock-wrap {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 24px;
+  padding: 8px 18px;
+  white-space: nowrap;
   border-radius: 999px;
   background: var(--interactive-accent);
   color: var(--text-on-accent);
@@ -473,6 +474,12 @@ body:not(.is-mobile) .mod-right-split .ttv-dock-wrap {
   background: transparent;
   color: var(--text-normal);
   font-weight: 500;
+}
+
+/* Narrow enough to stay on one line with Start in a default-width sidebar. */
+.ttv-root .ttv-quick-btn {
+  padding: 8px 10px;
+  white-space: nowrap;
 }
 
 .ttv-root .ttv-dock-save-btn:not(:disabled):hover {

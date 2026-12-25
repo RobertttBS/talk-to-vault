@@ -257,7 +257,7 @@ export class VoiceView extends ItemView {
     });
 
     this.quickBtnEl = dockPill.createEl("button", {
-      cls: "ttv-dock-save-btn",
+      cls: "ttv-dock-save-btn ttv-quick-btn",
       attr: { type: "button" },
     });
     this.quickBtnEl.addEventListener("click", () => this.actions.toggleQuickThought());
