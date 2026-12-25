@@ -1,6 +1,6 @@
 import { VoiceAudio } from "./audio.ts";
 import { TOOL_DECLARATIONS } from "./dispatch.ts";
-import type { ToolDispatcher } from "./dispatch.ts";
+import type { GeminiFunctionDeclaration } from "./dispatch.ts";
 import { describeClose, describeMicError } from "./errors.ts";
 import { buildSystemPrompt } from "./prompt.ts";
 import type { VoiceMode } from "./prompt.ts";
@@ -35,6 +35,24 @@ export interface SessionAudio {
   recover?(): Promise<boolean>;
   cancelRecover?(): void;
   stop(): void;
+}
+
+/** What LiveSession needs from whatever runs the model's tool calls. */
+export interface SessionDispatcher {
+  readonly replyLanguage: string | null;
+  onInputTranscription(text: string): void;
+  onTurnComplete(): void;
+  call(name: string, args: Record<string, unknown>): Promise<object>;
+}
+
+/** Turns a session into a single-purpose one: its own instructions and tools instead of the vault's. */
+export interface SessionPurpose {
+  systemPrompt: string;
+  tools: readonly GeminiFunctionDeclaration[];
+  pauseSeconds: number;
+  /** Called when the user has said nothing for this long, instead of asking whether to end. */
+  idleMs: number;
+  onIdle: () => void;
 }
 
 export type ActivityKind = "listening" | "working" | "speaking";
@@ -72,7 +90,9 @@ export interface LiveSessionOptions {
   initialMode: VoiceMode;
   getMode?: () => VoiceMode;
   role?: Role | null;
-  dispatcher: ToolDispatcher;
+  dispatcher: SessionDispatcher;
+  /** Also starts the microphone right away and keeps what is said while connecting. */
+  purpose?: SessionPurpose;
   onStatus: (status: string) => void;
   onTranscript: (speaker: "user" | "ai", text: string) => void;
   onTurnComplete?: () => void;
@@ -181,6 +201,20 @@ export class LiveSession {
     this.audio.preparePlayback();
     this.options.onStatus("Connecting...");
     this.connect();
+    if (this.options.purpose && !this.stopped) await this.startAudioCapture();
+  }
+
+  /** True once Gemini has accepted the session and it is not reconnecting. */
+  isReady(): boolean {
+    return this.ready;
+  }
+
+  /** Turns the microphone off but keeps the connection, so Gemini can finish what it already heard. */
+  endInput(): void {
+    if (this.stopped) return;
+    this.clearSilenceTimers();
+    this.audio.stop();
+    this.sendJson({ realtimeInput: { audioStreamEnd: true } });
   }
 
   /** Ends the session if the system took the microphone or speaker away, instead of showing "Listening". */
@@ -246,15 +280,17 @@ export class LiveSession {
         systemInstruction: {
           parts: [
             {
-              text: buildSystemPrompt(
-                this.options.getMode?.() ?? this.options.initialMode,
-                undefined,
-                this.options.role,
-              ),
+              text:
+                this.options.purpose?.systemPrompt ??
+                buildSystemPrompt(
+                  this.options.getMode?.() ?? this.options.initialMode,
+                  undefined,
+                  this.options.role,
+                ),
             },
           ],
         },
-        tools: [{ functionDeclarations: TOOL_DECLARATIONS }],
+        tools: [{ functionDeclarations: this.options.purpose?.tools ?? TOOL_DECLARATIONS }],
         inputAudioTranscription: {},
         outputAudioTranscription: {},
         contextWindowCompression: {
@@ -263,7 +299,9 @@ export class LiveSession {
         // An empty object asks the server for resumption handles; a handle resumes the session.
         sessionResumption: this.resumeHandle ? { handle: this.resumeHandle } : {},
       };
-      const pauseSeconds = normalizePauseSeconds(this.options.role?.pauseSeconds);
+      const pauseSeconds = normalizePauseSeconds(
+        this.options.purpose?.pauseSeconds ?? this.options.role?.pauseSeconds,
+      );
       if (pauseSeconds !== null) {
         setup.realtimeInputConfig = {
           automaticActivityDetection: {
@@ -474,7 +512,7 @@ export class LiveSession {
       this.setupDone = true;
       this.ready = true;
       this.flushPending();
-      if (!(await this.startAudioCapture())) return;
+      if (!this.options.purpose && !(await this.startAudioCapture())) return;
       this.options.onStatus("In session");
       this.setActivity("listening");
       this.resetSilenceTimer();
@@ -610,6 +648,12 @@ export class LiveSession {
     this.awaitingSilenceReply = false;
     if (this.stopped) return;
 
+    const purpose = this.options.purpose;
+    if (purpose) {
+      this.silenceTimer = window.setTimeout(() => purpose.onIdle(), purpose.idleMs);
+      return;
+    }
+
     this.silenceTimer = window.setTimeout(() => {
       if (this.stopped) return;
       this.awaitingSilenceReply = true;
@@ -653,7 +697,7 @@ export class LiveSession {
   private sendJson(payload: unknown): void {
     if (this.stopped) return;
     if (!this.ready || !this.ws || this.ws.readyState !== WS_OPEN) {
-      if (!isAudioPayload(payload)) {
+      if (!isAudioPayload(payload) || this.options.purpose) {
         this.pending.push(payload);
       }
       return;

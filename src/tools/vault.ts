@@ -3,6 +3,8 @@ export interface VaultIO {
   read(path: string): Promise<string>;
   write(path: string, data: string): Promise<void>;
   create(path: string, data: string): Promise<void>;
+  /** Changes a note based on what it holds at that moment, with no other write in between. */
+  process(path: string, change: (data: string) => string): Promise<void>;
   rename(from: string, to: string): Promise<{ awaitingUser?: boolean }>;
   resolveFolderCase(path: string): Promise<string>;
   trash(path: string): Promise<void>;

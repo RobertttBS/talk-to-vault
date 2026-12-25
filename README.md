@@ -1,6 +1,6 @@
 # Talk to Vault
 
-Talk to your notes in a live voice conversation. Ask questions about your vault, open notes by name, edit the current note, and create or rename notes. Every change is shown or summarized first, and nothing is written until you say "confirm".
+Talk to your notes in a live voice conversation. Ask questions about your vault, open notes by name, edit the current note, and create or rename notes. Every change to a note is shown or summarized first, and nothing is written until you say "confirm". The one exception is a quick thought, which only adds a line to today's daily note.
 
 Powered by the Gemini Live API. It requires a Google account and your own Gemini API key, which has a free tier. The plugin itself has no backend and no account of its own.
 
@@ -19,6 +19,7 @@ Powered by the Gemini Live API. It requires a Google account and your own Gemini
   - **Mode B (away from screen):** it only says note names, and it reads a short summary of an edit instead of the full text.
   - Say "I'm leaving the screen" to switch to mode B, and "I'm back" to switch to mode A, or press the mode icon at the top right of the side panel.
 - **Creates and renames notes.** "Make a note called Trip ideas" or "Rename this note to Weekly Sync 2.4" creates a proposal, handled like an edit: nothing changes until you say "confirm". A rename keeps the note in its folder. Before it writes an `[[internal link]]`, it checks that the note exists.
+- **Adds quick thoughts to your daily note.** One tap, speak, done. See [Quick thoughts](#quick-thoughts).
 - **Saves the conversation as a note.** Press the save button at the top right of the side panel, or run **Talk to Vault: Save conversation as note**. It works during a session and after it ends, until the next session starts.
 - **Keeps private folders private.** Notes in excluded folders are never searched, read, edited, or sent.
 - **Handles mixed languages.** It answers in the language you speak, including Chinese mixed with English. Note names and terms are kept as written.
@@ -31,7 +32,21 @@ Use the **Role** menu at the top of the side panel to choose who you are talking
 - **English Coach** (built-in read-only template): conversational English coach that speaks English, corrects key mistakes, hides AI subtitles by default (with a per-row **Show** button), and uses a 2-second pause timeout.
 - **Custom roles**: add, copy from templates, edit, or delete roles under **Settings → Talk to Vault → Roles**. Each role configures **Name**, **Icon**, **Rules**, **Show subtitles**, and **Pause seconds** (leave empty for Gemini's default). Edit safety (requiring `"confirm"` / 「確認」) and excluded folders apply to all roles.
 
+## Quick thoughts
+
+For ideas you have while walking. Run **Talk to Vault: Add a quick thought to daily note**, or click the calendar icon in the ribbon, and speak. You don't say "confirm".
+
+- Each thought becomes one new line at the end of today's daily note, such as `- 14:05 Call Amy about the trip`. You can say several, one after another.
+- **To finish:** tap the notice on the screen, run the command again, or stay silent for a minute. On a phone, switching to another app also finishes it. Words that Gemini has not saved by then are added as they were heard.
+- **To undo:** say "undo", press **Undo** in the notice, or run **Talk to Vault: Undo last quick thought**. Only that line is removed. If you changed the line, it is left alone. After Obsidian restarts, use **Restore a note from a backup** instead.
+- **Which note:** the folder, date format, and template from Obsidian's **Daily notes** settings, or from the Periodic Notes plugin if it handles your daily notes. If today's note does not exist yet, it is created.
+- **What it can't do:** in this mode the assistant can only add a line to that note and take back a line it added. It cannot read, change, or create other notes. If your daily notes are in an excluded folder, quick thoughts are refused.
+
+On a phone, you can put the command one tap away: add it to the navigation bar, or set it as the **Pull-down command**, both under **Settings → Interface**.
+
 ## Edit safety
+
+This section is about voice sessions. [Quick thoughts](#quick-thoughts) are the only writes without a confirmation.
 
 - An edit, a new note, or a rename is a proposal first. In mode A the side panel shows it as a diff: added lines in green, removed lines in red and struck through, and unchanged parts folded. The whole new note is one click away.
 - You can also press **Confirm and save** (or **Confirm and create**, **Confirm and rename**) or **Cancel** under the proposal instead of speaking. Cancel withdraws the proposal, so a later "confirm" cannot apply it.
@@ -94,11 +109,13 @@ During a voice session, the plugin sends:
 - The assistant's instructions, including today's date and the current mode.
 - Results of the tools the assistant calls: note names, paths and search snippets, the **full text of notes it reads**, the path of the current note, and the full new and old content of any edit proposal.
 
+A quick thought sends only your microphone audio and a short instruction. No note names or note content are sent.
+
 The plugin does not send:
 
 - Notes in excluded folders.
 - Your vault as a whole. Only the notes and snippets the assistant needs are sent.
-- Anything when no session is running. The microphone is used only during a session.
+- Anything when no session or quick thought is running. The microphone is used only during one.
 
 Other details:
 
@@ -122,7 +139,7 @@ npm run build   # type check and bundle src/ into main.js
 npm run link    # symlink main.js, manifest.json, and styles.css into test-vault/
 ```
 
-The tests and `npm run link` use a local `test-vault/`, which is not included in the repository. [`docs/acceptance-m1.md`](docs/acceptance-m1.md) lists the manual acceptance cases.
+Most tests and `npm run link` use a local `test-vault/`, which is not included in the repository. `tests/capture.test.ts` runs without it. [`docs/acceptance-m1.md`](docs/acceptance-m1.md) lists the manual acceptance cases.
 
 ## License
 

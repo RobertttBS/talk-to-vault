@@ -59,6 +59,11 @@ export class NodeVaultIO implements VaultIO {
     fs.writeFileSync(abs, data, { encoding: "utf8", flag: "wx" });
   }
 
+  async process(relPath: string, change: (data: string) => string): Promise<void> {
+    const abs = this.resolveSafe(relPath);
+    fs.writeFileSync(abs, change(fs.readFileSync(abs, "utf8")), "utf8");
+  }
+
   async rename(fromRelPath: string, toRelPath: string): Promise<{ awaitingUser?: boolean }> {
     const fromAbs = this.resolveSafe(fromRelPath);
     const toAbs = this.resolveSafe(toRelPath);

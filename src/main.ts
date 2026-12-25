@@ -12,6 +12,8 @@ import {
   TFile,
   TFolder,
   getAllTags,
+  getLanguage,
+  moment,
   parseFrontMatterAliases,
   requireApiVersion,
 } from "obsidian";
@@ -29,6 +31,7 @@ import {
   conversationFileName,
 } from "./export.ts";
 import type { BodyStyle } from "./export.ts";
+import { QuickCapture } from "./live/capture.ts";
 import { testConnection } from "./live/errors.ts";
 import { LiveSession } from "./live/gemini-live.ts";
 import type { VoiceMode } from "./live/prompt.ts";
@@ -46,6 +49,8 @@ import {
 import type { Role } from "./roles.ts";
 import { guessNotePaths, listBackups, restoreBackup } from "./tools/backups.ts";
 import type { BackupEntry } from "./tools/backups.ts";
+import { DailyNoteWriter } from "./tools/daily.ts";
+import type { DailyEntry, UndoThoughtResult } from "./tools/daily.ts";
 import { EditSession } from "./tools/edit.ts";
 import { isExcluded, normalizePath } from "./tools/vault.ts";
 import type { NoteMetadata, VaultIO } from "./tools/vault.ts";
@@ -136,6 +141,15 @@ class ObsidianVaultIO implements VaultIO {
     const norm = normalizePath(path);
     await this.ensureParentFolder(norm);
     await this.app.vault.create(norm, data);
+  }
+
+  async process(path: string, change: (data: string) => string): Promise<void> {
+    const norm = normalizePath(path);
+    const abstract = this.app.vault.getAbstractFileByPath(norm);
+    if (!(abstract instanceof TFile)) {
+      throw new Error(`Note not found: ${norm}`);
+    }
+    await this.app.vault.process(abstract, change);
   }
 
   async rename(from: string, to: string): Promise<{ awaitingUser?: boolean }> {
@@ -958,6 +972,8 @@ class ObsidianVoiceSettingTab extends PluginSettingTab {
   }
 }
 
+const QUICK_THOUGHT_LABEL = "Add a quick thought to daily note";
+
 export default class ObsidianVoicePlugin extends Plugin {
   settings: ObsidianVoiceSettings = { ...DEFAULT_SETTINGS };
   private io!: ObsidianVaultIO;
@@ -974,6 +990,10 @@ export default class ObsidianVoicePlugin extends Plugin {
   private transcriptRevision = 0;
   private savingConversation = false;
   private wakeLock: WakeLockSentinel | null = null;
+  private dailyNote!: DailyNoteWriter;
+  private capture: QuickCapture | null = null;
+  private captureStarting = false;
+  private captureRibbonEl: HTMLElement | null = null;
   private returnedToForegroundAt = 0;
   /** The session that was running when the app was last hidden. */
   private backgroundedSession: LiveSession | null = null;
@@ -992,6 +1012,13 @@ export default class ObsidianVoicePlugin extends Plugin {
       this.settings.selectedRoleId,
     );
     this.io = new ObsidianVaultIO(this.app);
+    this.dailyNote = new DailyNoteWriter(
+      this.io,
+      this.app.vault.configDir,
+      () => this.settings.excludedFolders,
+      this.backupDir,
+      (format) => moment.unix(Date.now() / 1000).format(format),
+    );
 
     const pruneSession = new EditSession(
       this.io,
@@ -1009,6 +1036,26 @@ export default class ObsidianVoicePlugin extends Plugin {
 
     this.ribbonEl = this.addRibbonIcon("mic", "Start voice session", () => {
       void this.toggleSession();
+    });
+
+    this.captureRibbonEl = this.addRibbonIcon("calendar-plus", QUICK_THOUGHT_LABEL, () => {
+      void this.toggleQuickThought();
+    });
+
+    this.addCommand({
+      id: "quick-thought",
+      name: QUICK_THOUGHT_LABEL,
+      callback: () => {
+        void this.toggleQuickThought();
+      },
+    });
+
+    this.addCommand({
+      id: "undo-quick-thought",
+      name: "Undo last quick thought",
+      callback: () => {
+        void this.undoQuickThought();
+      },
     });
 
     this.addCommand({
@@ -1071,7 +1118,10 @@ export default class ObsidianVoicePlugin extends Plugin {
     this.registerDomEvent(document, "visibilitychange", () => {
       if (document.hidden) {
         this.backgroundedSession = this.session;
-        if (Platform.isMobile) this.session?.onBackground();
+        if (Platform.isMobile) {
+          this.session?.onBackground();
+          this.capture?.onBackground();
+        }
         return;
       }
       this.returnedToForegroundAt = Date.now();
@@ -1089,7 +1139,7 @@ export default class ObsidianVoicePlugin extends Plugin {
   /** Keeps a phone's screen on while a session is running. */
   private async syncWakeLock(): Promise<void> {
     if (!Platform.isMobile || !("wakeLock" in navigator)) return;
-    if (!this.viewState.sessionActive || this.viewState.sessionPaused) {
+    if (!this.needsScreenOn()) {
       void this.wakeLock?.release().catch(() => {});
       this.wakeLock = null;
       return;
@@ -1098,11 +1148,7 @@ export default class ObsidianVoicePlugin extends Plugin {
     try {
       const lock = await navigator.wakeLock.request("screen");
       // While the request was pending, the session may have ended or another request may have won.
-      if (
-        !this.viewState.sessionActive ||
-        this.viewState.sessionPaused ||
-        (this.wakeLock && !this.wakeLock.released)
-      ) {
+      if (!this.needsScreenOn() || (this.wakeLock && !this.wakeLock.released)) {
         void lock.release().catch(() => {});
         return;
       }
@@ -1112,7 +1158,14 @@ export default class ObsidianVoicePlugin extends Plugin {
     }
   }
 
+  private needsScreenOn(): boolean {
+    return (
+      this.capture !== null || (this.viewState.sessionActive && !this.viewState.sessionPaused)
+    );
+  }
+
   onunload(): void {
+    this.capture?.finishNow();
     this.stopSession("Plugin unloaded", false);
   }
 
@@ -1433,6 +1486,10 @@ export default class ObsidianVoicePlugin extends Plugin {
       this.stopSession("Session stopped", false);
       return;
     }
+    if (this.capture || this.captureStarting) {
+      new Notice("Finish the quick thought first.");
+      return;
+    }
     await this.startSession();
   }
 
@@ -1464,7 +1521,8 @@ export default class ObsidianVoicePlugin extends Plugin {
     setting?.openTabById(this.manifest.id);
   }
 
-  private async startSession(): Promise<void> {
+  /** The saved key, or null after telling the user how to add one. */
+  private requireApiKey(): string | null {
     const apiKey = this.getApiKey();
     if (!apiKey) {
       const fragment = createFragment((f) => {
@@ -1473,8 +1531,136 @@ export default class ObsidianVoicePlugin extends Plugin {
         button.addEventListener("click", () => this.openSettings());
       });
       new Notice(fragment, 10_000);
+      return null;
+    }
+    return apiKey;
+  }
+
+  private async toggleQuickThought(): Promise<void> {
+    if (this.capture) {
+      void this.capture.finish();
       return;
     }
+    if (this.captureStarting) return;
+    if (this.session) {
+      new Notice("Stop the voice session before you add a quick thought.");
+      return;
+    }
+    const apiKey = this.requireApiKey();
+    if (!apiKey) return;
+
+    this.captureStarting = true;
+    try {
+      const target = await this.dailyNote.target();
+      if ("error" in target) {
+        new Notice("Today's daily note is in an excluded folder, so quick thoughts can't be added to it.");
+        return;
+      }
+    } catch (err) {
+      new Notice(`Could not find today's daily note. ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    } finally {
+      this.captureStarting = false;
+    }
+    await this.startQuickThought(apiKey);
+  }
+
+  private async startQuickThought(apiKey: string): Promise<void> {
+    let shown = false; // the user already saw what became of their words
+    let status = new Notice("", 0);
+    // Tapping a notice closes it, so the whole notice is the "done" button. A new one shows the saving.
+    status.containerEl.addEventListener("click", () => {
+      if (this.capture !== capture) return;
+      status = new Notice("Quick thought: Saving...", 0);
+      void capture.finish();
+    });
+
+    const capture = new QuickCapture({
+      apiKey,
+      model: this.settings.model,
+      note: this.dailyNote,
+      languages: [getLanguage(), ...navigator.languages],
+      events: {
+        onAdded: (entry) => {
+          shown = true;
+          this.showAddedThought(entry);
+        },
+        onUndone: (entry) => {
+          shown = true;
+          new Notice(`Removed: ${entry.line}`);
+        },
+        onNotSaved: (text, reason) => {
+          shown = true;
+          console.warn("[talk-to-vault] quick thought not saved:", reason);
+          // Stays until tapped: this is the only copy of what they said.
+          new Notice(
+            `Not saved: ${reason === "excluded" ? "today's daily note is in an excluded folder" : reason}\n\n${text}`,
+            0,
+          );
+        },
+      },
+      onStatus: (text) => {
+        const hint = text === "Saving..." ? "" : "\nTap here when you are done.";
+        status.setMessage(`Quick thought: ${text}${hint}`);
+      },
+      onEnded: (problem) => {
+        this.capture = null;
+        status.hide();
+        this.updateCaptureRibbon();
+        void this.syncWakeLock();
+        if (problem) new Notice(problem);
+        else if (!shown) new Notice("Nothing was saved: no words were heard.");
+      },
+    });
+
+    this.capture = capture;
+    this.updateCaptureRibbon();
+    void this.syncWakeLock();
+    await capture.start();
+  }
+
+  private updateCaptureRibbon(): void {
+    const active = this.capture !== null;
+    this.captureRibbonEl?.toggleClass("is-active", active);
+    this.captureRibbonEl?.toggleClass("ttv-ribbon-active", active);
+    this.captureRibbonEl?.setAttribute("aria-label", active ? "Finish quick thought" : QUICK_THOUGHT_LABEL);
+  }
+
+  private showAddedThought(entry: DailyEntry): void {
+    const fragment = createFragment((f) => {
+      f.createDiv({ text: `Added to ${entry.path}` });
+      f.createDiv({ text: entry.line });
+      const button = f.createEl("button", { text: "Undo" });
+      button.addEventListener("click", () => void this.undoQuickThought(entry));
+    });
+    new Notice(fragment, 10_000);
+  }
+
+  private async undoQuickThought(entry?: DailyEntry): Promise<void> {
+    let result: UndoThoughtResult;
+    try {
+      result = await this.dailyNote.undo(entry);
+    } catch (err) {
+      new Notice(`Could not undo: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    if ("ok" in result) {
+      new Notice(`Removed: ${result.entry.line}`);
+      return;
+    }
+    const why = {
+      nothing_to_undo:
+        "There is no quick thought to undo. Obsidian only remembers the ones added since it was opened.",
+      excluded: "That daily note is in an excluded folder now, so it was not changed.",
+      file_not_found: "That daily note no longer exists.",
+      content_changed: "That line was changed after it was added, so it was left as it is.",
+    };
+    new Notice(why[result.error]);
+  }
+
+  private async startSession(): Promise<void> {
+    const apiKey = this.requireApiKey();
+    if (!apiKey) return;
 
     const matchedRole = findRole(this.settings.selectedRoleId, this.settings.roles);
     const sessionRole: Role | null = matchedRole ? { ...matchedRole } : null;
